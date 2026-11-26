@@ -63,10 +63,14 @@ Every field of `adapters.cc-pool`:
 | `launch_ack_pattern` | string | `"loading development channels"` | Text matched (case-insensitively) in pane output to detect the ack prompt — the real prompt's header reads "WARNING: Loading development channels". Override if a CLI update rewords it. |
 | `pane_env` | map of string to string | `{}` | Extra environment variables set at window-creation time (`tmux new-window -e`). `TERM` and `COLORTERM` are always added on top, unconditionally. |
 | `watchdog.enabled` | boolean | `true` | Turns the stall watchdog on or off. |
-| `watchdog.observe_only` | boolean | `true` | Reserved for the alert and answer stories. Detection is always observe-only today. |
+| `watchdog.observe_only` | boolean | `true` | Reserved for the answer stories. The watchdog never sends keys today, whatever this says. It does not affect alerts. |
 | `watchdog.sample_interval_ms` | number (ms) | `30000` | How often the watchdog samples leased panes. |
-| `watchdog.stall_after_ms` | number (ms) | `300000` (5 min) | How long unhandled work and an unchanged screen must both persist before a pane counts as stalled. |
-| `watchdog.alert_contact` | string | unset | Contact to alert about a stall. Not used yet. |
+| `watchdog.stall_after_ms` | number (ms) | `300000` (5 min) | How long unhandled work and a lack of progress must both persist before a pane counts as stalled. |
+| `watchdog.alert_contact` | string | unset | Contact a stall alert goes to (`contact:<id>`, or the bare id). Alerts need this and `alert_channel`. |
+| `watchdog.alert_channel` | string | unset | Channel the alert is sent on, for example `telegram:<name>`. |
+| `watchdog.alert_after_ms` | number (ms) | `900000` (15 min) | How long an unrecognized stall must persist before it is alerted. |
+| `watchdog.pattern_alert_after_ms` | number (ms) | `60000` (1 min) | How long a recognized screen (the usage-limit menu) must show before it is recorded and alerted. |
+| `watchdog.remind_after_ms` | number (ms) | `21600000` (6 h) | Least time between two alerts about the same stall. |
 
 ### Single instance vs. named instances
 
@@ -246,7 +250,7 @@ A pool never actually shrinks back down in row count. A grown pane that's later 
 
 **Hard-idle release** runs independently of new demand: on every sweep tick (60 seconds — a fixed interval, not currently configurable), any `leased` pane idle past `lease.hard_idle_ms` is released, `on_evict` applied, even when no other conversation is waiting for it — so a pool doesn't sit fully leased forever on conversations that trailed off.
 
-**The parked queue.** An `exhausted` result doesn't drop the message: it's enqueued to a synthetic per-pool recipient (`agent:<agent_id>__parked`) that nothing polls directly. The same sweep tick that runs hard-idle release also drains this queue — up to 20 messages per tick — retrying `resolveRoute()` for each. A message that now resolves to a real pane is re-addressed and delivered there. One still exhausted is re-parked, carrying forward the timestamp of when it was first parked. Once that timestamp is older than `lease.park_timeout_ms`, the message is dead-lettered, and exactly one system notice per conversation — not per message — is sent; later timeouts for the same conversation, within the same process lifetime, don't repeat it.
+**The parked queue.** An `exhausted` result doesn't drop the message: it's enqueued to a synthetic per-pool recipient (`agent:<agent_id>__parked`) that nothing polls directly. The same sweep tick that runs hard-idle release also drains this queue — up to 20 messages per tick — retrying `resolveRoute()` for each, with the message's topic, schedule model and background flag, as on first delivery. A message that now resolves to a real pane is re-addressed and delivered there. One still exhausted is re-parked, carrying forward the timestamp of when it was first parked. Once that timestamp is older than `lease.park_timeout_ms`, the message is dead-lettered, and exactly one system notice per conversation — not per message — is sent; later timeouts for the same conversation, within the same process lifetime, don't repeat it.
 
 **Outbound lease guard.** Because eviction reassigns a pane immediately rather than waiting for its current turn to finish, a slow reply from the just-evicted turn could otherwise land after the pane has moved on to a new conversation. `POST /api/v1/messages` guards against this for replies: when a send carries `reply_to` or `metadata.conversation_id` (the `reply` tool sets both), it looks up the sending pane's current lease by its agent id and rejects with `409` if that pane is `leased` to a different conversation. The log line is `[pool-guard] stale sender: sender=<pane> reply_conversation_id=<target> lease_conversation_id=<lease>`.
 
@@ -417,9 +421,9 @@ With no `cc-pool` instances configured, both return an empty result (`{ "ok": tr
 { "session_id": "b7e1..." }
 ```
 
-`:agentId` is the pool's bare agent id (e.g. `peggy`). The endpoint looks up the pane whose `claude_session_id` matches `session_id` and calls `leaseStore.touch()` on it. Fire-and-forget, like `/typing` and `/tool-status`: always `200 { "ok": true }`, silently a no-op if the pool or a matching pane isn't found. It does not decide journal-worthiness or run any journaling turn.
+`:agentId` is the pool's bare agent id (e.g. `peggy`). The endpoint looks up the pane whose `claude_session_id` matches `session_id` and calls `leaseStore.markTurnEnded()` on it. Fire-and-forget, like `/typing` and `/tool-status`: always `200 { "ok": true }`, silently a no-op if the pool or a matching pane isn't found. It does not decide journal-worthiness or run any journaling turn.
 
-Since E66, [`scripts/hooks/agentbus_stop_hook.sh`](../scripts/hooks/agentbus_stop_hook.sh) posts to `POST /api/v1/journal/events` with `event: "turn-ended"` instead. That endpoint marks the same pane's turn ended (found by Claude session id, with no hardcoded `POOL_AGENT_ID`) and also re-anchors the journaling pause timer. This route stays for existing installs. New installs can register the generic [`agentbus_journal_hook.sh`](../scripts/hooks/agentbus_journal_hook.sh) for `Stop`, `PreCompact` and `SessionEnd`; see [JOURNALING.md](JOURNALING.md#harness-events-and-hooks). Both hooks send `X-Bus-Token` from `AGENTBUS_BUS_TOKEN` (exported into every pane; the older `AGENTBUS_TOKEN` and `AGENTBUS_TOKEN_FILE` also work) through curl's stdin, and read the bus address from `AGENTBUS_URL`.
+Since E66, [`scripts/hooks/agentbus_stop_hook.sh`](../scripts/hooks/agentbus_stop_hook.sh) posts to `POST /api/v1/journal/events` with `event: "turn-ended"` instead. That endpoint marks the same pane's turn ended (found by Claude session id, with no hardcoded `POOL_AGENT_ID`, and before the bus session or its agent is resolved, so a session row with no `agent_id` still counts) and also re-anchors the journaling pause timer. This route stays for existing installs. New installs can register the generic [`agentbus_journal_hook.sh`](../scripts/hooks/agentbus_journal_hook.sh) for `Stop`, `PreCompact` and `SessionEnd`; see [JOURNALING.md](JOURNALING.md#harness-events-and-hooks). Both hooks send `X-Bus-Token` from `AGENTBUS_BUS_TOKEN` (exported into every pane; the older `AGENTBUS_TOKEN` and `AGENTBUS_TOKEN_FILE` also work) through curl's stdin, and read the bus address from `AGENTBUS_URL`.
 
 ### Hooks and `bus.auth_token`
 
@@ -437,30 +441,61 @@ Similarly, `message_queue.status` for a message parked to `agent:<agent_id>__par
 
 ## Stall watchdog
 
-The watchdog finds leased panes that have stopped making progress and records each as an incident. Detection is observe-only so far: it sends no alerts and presses no keys in a pane.
+The watchdog finds leased panes that have stopped making progress, records each as an incident, and has bus-core itself alert you when a stall persists. It presses no keys in a pane: it only reads screens with `capture-pane`.
 
-A pane is stalled when all of these hold:
+### When a pane is stalled
 
-- It is `leased` and has unhandled work older than `watchdog.stall_after_ms`. Unhandled work is a message `cc.ts` acked (delivered, not necessarily handled) with no `Stop`-hook turn-end signal since.
-- Its captured screen (`capture-pane`, last 40 lines, hashed as-is) has not changed for `watchdog.stall_after_ms`. The hash keeps spinners and elapsed timers, because a moving timer means the pane is alive. Tracking is in memory, so a bus-core restart restarts the clock.
-- No `pending` approval request exists for the pane. Permission dialogs belong to [approvals](APPROVALS.md).
+A pane always needs to be `leased` with **unhandled work**: a message `cc.ts` acked (delivered, not necessarily handled) with no `Stop`-hook turn-end signal since. Then either of these applies.
 
-An idle pane has no unhandled work, so it never matches.
+| Kind | Conditions | Incident | Alerted after |
+|---|---|---|---|
+| Known screen | The screen matches a known blocking pattern for `pattern_alert_after_ms`. No unhandled-work age or approval check. | `known_screen`, pattern `usage_limit` | At once (about a minute after it appears) |
+| Unrecognized | Unhandled work older than `stall_after_ms`, no progress for as long, and no `pending` approval request for the pane (those belong to [approvals](APPROVALS.md)). | `unknown_blocked` | `alert_after_ms` of unhandled work and no progress |
 
-Turn ends are recorded from the `Stop` hook (`/turn-ended`), which is why the pane project needs that hook registered. Migration 020 treats every message acked before it ran as handled, so panes already leased at deploy don't report stalls for old messages.
+An idle pane has no unhandled work, so it never matches. An open unrecognized incident whose screen turns into a known one is upgraded in place.
 
-A stall inserts one row in `pane_incidents` with class `unknown_blocked`, the full screen text, the conversation, and `unhandled_since`, and logs a `[pool:<id>] watchdog:` warning. Only one incident is open per pane. It resolves as `recovered` when the screen changes or the unhandled work clears, and as `released` when the lease ends or moves to another conversation. The screen snapshot stays in the local database.
+**Progress** means a sample holds a line the previous one did not. Queued channel messages (`←` lines), blank lines and the idle `uncached · /clear to start fresh` hint are ignored, and lines that only scroll away add nothing. Spinners and elapsed timers count, because a moving timer means the pane is alive. Tracking is in memory, so a bus-core restart restarts the clocks.
 
-### Known false positives
+**The usage-limit pattern** (`src/pool/stall-patterns.ts`) matches either the rate-limit menu ("What do you want to do?", "Stop and wait for limit to reset", ending in "Enter to confirm · Esc to cancel" as the last thing on screen), or a Claude Code notice such as "Automatic continue stopped after repeated usage limit hits" with no newer `⏺` output after it. A conversation that merely quotes the menu does not match. The reset time is quoted exactly as the screen words it, when it shows one.
 
-- **A turn ended by a user interrupt** may not fire the `Stop` hook. The pane then sits at an idle prompt with a delivered message and no recorded turn end, and looks stalled after `stall_after_ms`.
+### Resolution
 
-### Not yet verified
+Only one incident is open per pane. While a known screen is showing, it stays open whatever else moves. Otherwise it resolves as `recovered` when the pane finishes a turn, its unhandled work clears, or it makes progress; a queued message or scrolling never resolves it. It resolves as `released` when the lease ends or moves to another conversation. The screen snapshot stays in the local database.
 
-- Whether the `Stop` hook fires for a turn ended by an interrupt or a permission denial. The false positive above depends on it.
-- A working pane's captured screen changes between samples. An idle pane's screen was confirmed identical across captures 35 seconds apart.
-- What an idle-prompt stall (message acked, no turn started) looks like on screen.
-- The text of the working-turn indicator.
+### Alerts
+
+With `alert_contact` and `alert_channel` set, bus-core sends the alert straight through that channel's platform adapter. No queue, agent, pane or model is involved. It names the pool, pane and conversation (channel and topic, never message text), the cause, how long work has gone unhandled and how many messages are waiting:
+
+```text
+AgentBus alert: a Claude pane is stuck.
+Pool sam, pane sam-pool:3 (system:sam, topic sched:morning-brief).
+Cause: Claude usage limit reached; the pane is waiting at the usage-limit menu. Reset time shown on screen: 5am.
+Work unhandled for 2 h 10 min (4 messages waiting).
+AgentBus sends no keys to the pane. Check it in tmux.
+```
+
+```yaml
+adapters:
+  cc-pool:
+    agent_id: sam
+    # ...
+    watchdog:
+      alert_contact: contact:me
+      alert_channel: telegram:sam
+```
+
+**One alert per stall episode.** A sent alert is stored as an `alert` action on the incident, so the rule survives restarts. Another alert for the same stall waits `remind_after_ms` and is worded as a reminder. "The same stall" is the same incident, a later incident on the same pane and conversation, and, for the usage limit (which is account-wide), any pane of the pool showing it. An episode ends once its incident is resolved and a turn then completes (on that pane and conversation; for the usage limit, anywhere in the pool). The next stall is alerted at once.
+
+A send the platform refuses, or that takes over 30 seconds, is retried every 2 minutes while the stall lasts. Startup logs a warning when alerts are off or point at an unknown contact or channel.
+
+Turn ends are recorded from the `Stop` hook, which is why the pane project needs that hook registered. A pool that has never reported a turn end gets no alerts for unrecognized stalls (every handled message would look stuck); known screens are still alerted. Migration 020 treats every message acked before it ran as handled, so panes already leased at that migration don't report stalls for old messages.
+
+### Known limits
+
+- **A turn ended by a user interrupt** may not fire the `Stop` hook. The pane then sits at an idle prompt with a delivered message and no recorded turn end, and is alerted after `alert_after_ms`. A turn-end post lost while bus-core was down looks the same. The next completed turn clears it.
+- **A frozen turn with a moving timer** counts as progress and is not detected.
+- **Release is not blocked.** A stalled pane can still be evicted or hard-idle released, which loses the messages it had acked. The alert goes out well before `lease.idle_evict_ms` by default.
+- **Pattern wording** follows Claude Code's screens. If it changes, the stall is still alerted, as unrecognized.
 
 ## Attaching to a pane by hand
 

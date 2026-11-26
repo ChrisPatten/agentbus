@@ -189,6 +189,11 @@ adapters:
   #     hard_idle_ms: 21600000       # 6h → proactively released even if pool is busy
   #     park_timeout_ms: 300000      # a parked message waits this long before erroring back
   #   on_evict: clear                # clear | kill (what happens to the pane on release)
+  #   watchdog:                      # stall watchdog: bus-core alerts you itself when a pane is stuck
+  #     alert_contact: contact:me    # both of these are needed for alerts
+  #     alert_channel: telegram
+  #     alert_after_ms: 900000       # unrecognized stall; the usage-limit menu alerts after pattern_alert_after_ms (60s)
+  #     remind_after_ms: 21600000    # least time between two alerts about the same stall
   #   conversation_models:           # E95: pin one conversation to a model; outranks overrides and `model`, not a schedule's model
   #     - match: { channel: "telegram:peggy:group:-1003977797157", topic: "thread:0a024ae00cb857bb" }  # contact optional
   #       model: haiku               # resolved through the /model catalog

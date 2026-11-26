@@ -69,6 +69,10 @@ describe('resolveWatchdogConfig', () => {
       sample_interval_ms: 30000,
       stall_after_ms: 300000,
       alert_contact: undefined,
+      alert_channel: undefined,
+      alert_after_ms: 900_000,
+      pattern_alert_after_ms: 60_000,
+      remind_after_ms: 21_600_000,
     });
   });
   it('keeps overrides', () => {

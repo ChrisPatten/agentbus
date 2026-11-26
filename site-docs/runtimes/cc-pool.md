@@ -74,6 +74,8 @@ Routes reach the pool with `adapterId: cc-pool` and `recipientId: agent:<agent_i
 | `lease.idle_evict_ms` | `1800000` (30 min) | How long a conversation must be idle before another conversation can take its pane. |
 | `lease.hard_idle_ms` | `21600000` (6 h) | How long a conversation can be idle before its pane is released anyway. |
 | `lease.park_timeout_ms` | `300000` (5 min) | How long a message waits for a pane before giving up. |
+| `watchdog.alert_contact` | none | Who to tell when a pane is stuck. See [When a pane gets stuck](#when-a-pane-gets-stuck). |
+| `watchdog.alert_channel` | none | The channel that alert is sent on. |
 | `on_evict` | `clear` | What happens to a released pane: `clear` sends `/clear` to the session; `kill` closes the window. Either way, when the pane is next given to a conversation, the bus starts a fresh Claude session in it for that conversation. |
 | `launch_ack_max_attempts` | `3` | How many times to try confirming Claude Code's "Loading development channels" warning at start-up, which the bus confirms for you. |
 | `launch_ack_pattern` | `loading development channels` | The text that identifies the warning, in case Claude Code rewords it. |
@@ -123,6 +125,46 @@ make pool
 
 `make pool-kill POOL_SESSION=sam-pool` ends the whole tmux session, closing every pane at once, even mid-turn. To replace just the pane serving one chat, send `/pool kill` from that chat instead.
 
+## When a pane gets stuck
+
+A pane can stop working without failing, for example when your Claude plan hits its usage limit and Claude Code waits at a menu. Messages keep arriving, and nothing answers them. The bus watches for this and can tell you itself, without involving your agent:
+
+```yaml
+adapters:
+  cc-pool:
+    agent_id: sam
+    # ...
+    watchdog:
+      alert_contact: contact:me
+      alert_channel: telegram
+```
+
+The alert names the pool, the pane and the conversation, says how long work has been waiting, and gives the cause when the bus recognizes it:
+
+```text
+AgentBus alert: a Claude pane is stuck.
+Pool sam, pane sam-pool:3 (system:sam, topic sched:morning-brief).
+Cause: Claude usage limit reached; the pane is waiting at the usage-limit menu. Reset time shown on screen: 5am.
+Work unhandled for 2 h 10 min (4 messages waiting).
+AgentBus sends no keys to the pane. Check it in tmux.
+```
+
+- **A usage limit** is alerted about a minute after it appears.
+- **Any other stall** is alerted once messages have waited 15 minutes with nothing new on the pane's screen. This needs the `Stop` hook (see [Optional hooks](#optional-hooks)).
+- **You get one alert per stall**, and a reminder only if it's still stuck 6 hours later.
+- **The bus never presses keys** in a stuck pane. Attach to it and answer it yourself.
+
+| Option | Default | What it does |
+|---|---|---|
+| `watchdog.enabled` | `true` | Turns stall detection and alerts on or off. |
+| `watchdog.alert_contact` | none | The contact to alert, such as `contact:me`. Required for alerts. |
+| `watchdog.alert_channel` | none | The channel to alert on, such as your Telegram bot's channel. Required for alerts. |
+| `watchdog.stall_after_ms` | `300000` (5 min) | How long a pane makes no progress before the bus records it as stuck. |
+| `watchdog.alert_after_ms` | `900000` (15 min) | How long an unrecognized stall lasts before you're told. |
+| `watchdog.pattern_alert_after_ms` | `60000` (1 min) | How long the usage-limit screen shows before you're told. |
+| `watchdog.remind_after_ms` | `21600000` (6 h) | The least time between two alerts about the same stall. |
+| `watchdog.sample_interval_ms` | `30000` | How often the bus looks at each pane. |
+
 ## Optional hooks
 
 Claude Code hooks in `scripts/hooks/` in the AgentBus folder make a pool work better. Install them in your agent's working folder:
@@ -131,7 +173,7 @@ Claude Code hooks in `scripts/hooks/` in the AgentBus folder make a pool work be
 |---|---|---|
 | `agentbus_approval_hook.sh` | `PermissionRequest` | Lets you answer permission prompts from Telegram. See [Approvals](/features/approvals). |
 | `agentbus_tool_status_hook.sh` | `UserPromptSubmit` and `PostToolUse` | Telegram's "typing…" indicator and [status line](/channels/telegram#watching-your-agent-work) while the agent works, including lines the agent sets with the `status` tool. For the older lines with tool names and details, add `AGENTBUS_TOOL_STATUS_MODE: raw` to `pane_env`. |
-| `agentbus_journal_hook.sh` | `Stop`, `PreCompact` and `SessionEnd` | Tells the bus each time a turn finishes, so a long-running turn isn't mistaken for an idle conversation. Before the conversation's context is compacted or cleared, it saves a copy of the transcript for journaling. |
+| `agentbus_journal_hook.sh` | `Stop`, `PreCompact` and `SessionEnd` | Tells the bus each time a turn finishes, so a long-running turn isn't mistaken for an idle conversation and stuck panes can be detected. Before the conversation's context is compacted or cleared, it saves a copy of the transcript for journaling. |
 | `agentbus_stop_hook.sh` | `Stop` | The older turn-finished hook. Keep it if you already have it, or use `agentbus_journal_hook.sh` instead. |
 | `agentbus_recent_memory_hook.sh` | `UserPromptSubmit` and `SessionStart` | Keeps a long-running pane up to date with the agent's latest journals (`memory/recent.md`): it adds only the new entries when they change, and, if the agent doesn't import `recent.md`, delivers the whole file when the pane starts. See [How memory is organized](/features/agent-memory#keeping-long-sessions-up-to-date). |
 
@@ -177,6 +219,6 @@ Parked messages and leases are stored in the bus database and survive a restart.
 ## Things to know
 
 - **Only conversations with a pane are fast.** A conversation's first message after it lost its pane waits for Claude Code to start, typically several seconds.
-- **Scheduled jobs use panes too.** A busy pool can delay them. Use `growth: dynamic` or more panes if `/pool` often shows parked messages.
+- **Each recurring scheduled job uses its own pane.** A busy pool can delay jobs, and a job that waits longer than `lease.park_timeout_ms` is dropped. Use `growth: dynamic` or more panes if `/pool` often shows parked messages.
 - **Changing a conversation's model keeps its session.** `/model` switches an idle pane in place. A [model override](/features/models#with-cc-pool) set another way relaunches the pane's session with the new model at the next message, resuming where it was.
 - **Grown panes live in a different tmux session.** Panes added by `growth: dynamic` are in a tmux session named after `agent_id`, not `tmux_session`. `/pool` shows each pane's exact name. `/pane` and `/rc` only accept the numbered panes.

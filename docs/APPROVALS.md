@@ -126,7 +126,7 @@ Set `capabilities.interactiveApproval` on the adapter and implement `notifyAppro
 ## Limits
 
 - **Keystroke mapping is observed, not documented.** `Enter` for approve relies on the first option being pre-highlighted "Yes", seen in every dialog captured so far. A dialog with a different shape could be answered wrongly. The keys sent are recorded on each row so a wrong mapping is visible.
-- **Permission dialogs only.** A pane that hangs with no dialog, such as a network stall, isn't detected.
+- **Permission dialogs only.** A pane that hangs with no dialog, such as the usage-limit menu, is left to the [stall watchdog](CC_POOL_ADAPTER.md#stall-watchdog), which alerts but answers nothing.
 - **The timeout isn't configurable.** It's `APPROVAL_TIMEOUT_MS` in `src/approvals/types.ts`.
 
 ## Troubleshooting

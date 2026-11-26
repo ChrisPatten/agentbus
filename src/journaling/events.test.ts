@@ -118,6 +118,18 @@ describe('HarnessEvents (E66 S66.4)', () => {
     expect(jobs).toHaveLength(0);
   });
 
+  it.each([
+    ['a session with no agent_id (rows older than the column)', null],
+    ['a session stamped with the parked bucket', 'agent:peggy__parked'],
+  ])('turn-ended marks the pane for %s', (_name, agentId) => {
+    const { events, marks } = setup();
+    // A second runtime-less case: no sole headless agent to fall back to.
+    db.prepare(`INSERT INTO sessions (id, conversation_id, channel, contact_id, started_at, last_activity, agent_id, claude_session_id)
+      VALUES ('old', 'conv-old', 'telegram', 'chris', '2026-06-18T00:00:00.000Z', '2026-06-18T00:00:00.000Z', ?, 'claude-p1')`).run(agentId);
+    events.handle({ harness_session_id: 'claude-p1', event: 'turn-ended' });
+    expect(marks).toEqual(['peggy-pool:2']);
+  });
+
   it('pre-compact registers the snapshot and fires a final trigger the next run receives', async () => {
     const { events, engine, jobs } = setup();
     session('p1', 'agent:peggy-pool-2', 'claude-p1');

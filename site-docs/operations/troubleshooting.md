@@ -51,7 +51,8 @@ Common causes: Claude Code isn't signed in for the user the bus runs as, `claude
 
 - Send `/stop` to end the current turn (`cc-headless`).
 - Send `/clear` to start the conversation afresh.
-- On `cc-pool`, send `/pane` to see what the pane is showing. It may be waiting at a permission prompt; see [Approvals](/features/approvals).
+- On `cc-pool`, send `/pane` to see what the pane is showing. It may be waiting at a permission prompt; see [Approvals](/features/approvals), or at Claude Code's usage-limit menu.
+- To be told when this happens, set up [stall alerts](/runtimes/cc-pool#when-a-pane-gets-stuck).
 
 ## Telegram
 

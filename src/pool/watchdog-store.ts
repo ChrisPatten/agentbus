@@ -113,6 +113,27 @@ export class IncidentStore {
     return res.changes > 0;
   }
 
+  /** Records that an open incident's screen turned out to be a known one. */
+  setPattern(id: string, cls: IncidentClass, pattern: string, screenSnapshot: string): boolean {
+    return this.db
+      .prepare('UPDATE pane_incidents SET class = ?, pattern = ?, screen_snapshot = ? WHERE id = ? AND resolved_at IS NULL')
+      .run(cls, pattern, screenSnapshot, id).changes > 0;
+  }
+
+  /**
+   * The pool's incidents that raised an alert whose stall episode is still
+   * running: no `episode_closed` action has been appended.
+   */
+  listAlerted(poolId: string): IncidentRow[] {
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM pane_incidents
+         WHERE pool_id = ? AND actions LIKE '%"action":"alert"%' AND actions NOT LIKE '%"action":"episode_closed"%'`,
+      )
+      .all(poolId) as RawRow[];
+    return rows.map(parse);
+  }
+
   /** Newest first. `open: true` -> unresolved only, `open: false` -> resolved only, omitted -> all. */
   list(opts: { open?: boolean } = {}): IncidentRow[] {
     let where = '';

@@ -86,5 +86,5 @@ lists pending requests. Add `STATUS=approved`, `denied`, `expired` or `stale` to
 
 - **`cc-pool` only.** `cc-headless` refuses tools that need permission, and `claude-code` prompts must be answered in its terminal.
 - **Telegram only.** A pane serving an email, Siri, Mac app or scheduled conversation can't reach you with buttons. Those requests are marked as not applicable, and the prompt waits in the pane.
-- **Permission prompts only.** A pane stuck for any other reason isn't reported.
+- **Permission prompts only.** Approvals cover nothing else. For a pane stuck for another reason, set up [stall alerts](/runtimes/cc-pool#when-a-pane-gets-stuck).
 - **The 15-minute limit is fixed.**

@@ -741,7 +741,11 @@ describe('cc-pool watchdog config', () => {
       observe_only: true,
       sample_interval_ms: 1000,
       stall_after_ms: 60000,
-      alert_contact: 'chris',
+      alert_contact: 'contact:chris',
+      alert_channel: 'telegram:peggy',
+      alert_after_ms: 900000,
+      pattern_alert_after_ms: 0,
+      remind_after_ms: 3600000,
     });
     expect(r.success).toBe(true);
   });
@@ -753,6 +757,10 @@ describe('cc-pool watchdog config', () => {
     [{ enabled: 'yes' }],
     [{ observe_only: 1 }],
     [{ alert_contact: 42 }],
+    [{ alert_channel: '' }],
+    [{ alert_after_ms: 0 }],
+    [{ pattern_alert_after_ms: -1 }],
+    [{ remind_after_ms: 0 }],
   ])('rejects invalid watchdog %j', (wd) => {
     expect(parse(wd).success).toBe(false);
   });

@@ -46,6 +46,7 @@ import { primaryChannels } from './app/main.js';
 import { collectDeskSessionDetails, collectDeskSessions } from './intercom/desk.js';
 import { startHeadless, stopHeadless, getHeadlessSnapshots, buildMcpConfig } from './adapters/cc-headless.js';
 import { createPoolManagers } from './pool/pool-manager.js';
+import { createStallAlertSender } from './pool/stall-alert.js';
 import { RuntimeResolver } from './core/runtime-resolver.js';
 import { createPoolRouteResolve } from './pipeline/stages/pool-route-resolve.js';
 import { DeliveryWorker } from './core/delivery.js';
@@ -673,7 +674,16 @@ for (const [agentId, headless] of startHeadless(db, {
 // a free pane with no tmux window yet is normal and is NOT touched here),
 // then start the recurring hard-idle/park-drain sweep. Pool journaling goes
 // through the journaling engine (release hook above, harness hook events).
+// E52 — stall alerts go straight through a platform adapter, no agent involved.
+const stallAlertSender = createStallAlertSender(registry);
 for (const pool of poolManagers.values()) {
+  pool.watchdog.setAlertSender(stallAlertSender);
+  const target = pool.watchdog.alertTarget;
+  if (!target) {
+    console.warn(`[pool:${pool.poolId}] watchdog: stall alerts are off (set watchdog.alert_contact and watchdog.alert_channel)`);
+  } else if (!config.contacts[target.contact] || !registry.lookupPrimaryByChannel(target.channel)) {
+    console.warn(`[pool:${pool.poolId}] watchdog: stall alerts will fail: unknown contact "${target.contact}" or no adapter for "${target.channel}"`);
+  }
   await pool.ensureStarted();
   await pool.reconcileLiveness();
   pool.start();

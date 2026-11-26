@@ -457,7 +457,16 @@ const CcPoolAdapterSchema = z.object({
       observe_only: z.boolean().optional(),
       sample_interval_ms: z.number().int().positive().optional(),
       stall_after_ms: z.number().int().positive().optional(),
-      alert_contact: z.string().optional(),
+      /** Who a stall alert goes to (`contact:<id>`). Alerts need this and `alert_channel`. */
+      alert_contact: z.string().min(1).optional(),
+      /** Channel the alert is sent on, e.g. `telegram:<name>`. */
+      alert_channel: z.string().min(1).optional(),
+      /** Alert delay for a stall with no recognized cause. */
+      alert_after_ms: z.number().int().positive().optional(),
+      /** Alert delay for a recognized screen (the usage-limit menu). */
+      pattern_alert_after_ms: z.number().int().nonnegative().optional(),
+      /** Least time between two alerts about the same stall. */
+      remind_after_ms: z.number().int().positive().optional(),
     })
     .optional(),
 });

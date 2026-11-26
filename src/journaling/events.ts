@@ -140,11 +140,16 @@ export class HarnessEvents {
   }
 
   handle(input: HarnessEventInput): HarnessEventResult {
+    // The pane's turn end is a fact about the lease, so it is recorded first,
+    // whether or not the bus session or its agent can be resolved (an old
+    // session row has no agent_id; a parked one names no runtime). The stall
+    // watchdog reads a missing turn end as work nobody handled.
+    const markedPane = input.event === 'turn-ended' && this.markAnyPoolTurnEnded(input.harness_session_id);
     const session = this.findSession(input.harness_session_id);
     if (!session) {
       // A pool pane can know its Claude session id before the bus session
-      // row does; still keep the pane's idle timing right.
-      if (input.event === 'turn-ended' && this.markAnyPoolTurnEnded(input.harness_session_id)) {
+      // row does.
+      if (markedPane) {
         return { ok: false, status: 404, error: 'no bus session for this harness_session_id (pane turn marked ended)' };
       }
       return { ok: false, status: 404, error: 'no bus session for this harness_session_id' };
@@ -158,7 +163,6 @@ export class HarnessEvents {
 
     if (input.event === 'turn-ended') {
       this.deps.engine.noteTurnEnded(session.id, now);
-      this.markPoolTurnEnded(agent.runtime, input.harness_session_id);
       return { ok: true, session_id: session.id, agent_id: agent.agentId, action: 'turn-ended' };
     }
 
@@ -191,14 +195,6 @@ export class HarnessEvents {
       }
     }
     return false;
-  }
-
-  private markPoolTurnEnded(runtime: AgentRuntime | undefined, harnessSessionId: string): void {
-    if (runtime?.kind !== 'cc-pool') return;
-    const manager = this.deps.poolManagers?.get(runtime.poolAgentId);
-    if (!manager) return;
-    const pane = manager.leaseStore.list(manager.poolId).find((p) => p.claude_session_id === harnessSessionId);
-    if (pane) manager.leaseStore.markTurnEnded(manager.poolId, pane.pane_id);
   }
 }
 

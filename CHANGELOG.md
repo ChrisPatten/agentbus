@@ -11,6 +11,18 @@ Versions are tracked via `package.json` and git tags (`vX.Y.Z`), created with
 ## [Unreleased]
 
 ### Added
+- **cc-pool stall alerts (E52).** bus-core now alerts you itself, straight through a platform adapter with no agent or model involved, when a pane stays stuck. New `watchdog.alert_channel`, `alert_after_ms` (15 min), `pattern_alert_after_ms` (1 min) and `remind_after_ms` (6 h); alerts need `alert_contact` and `alert_channel`. The Claude usage-limit menu and notice are recognized (incident class `known_screen`, pattern `usage_limit`), named in plain words with the on-screen reset time, and alerted promptly. One alert per stall episode, surviving restarts, with a reminder only after `remind_after_ms`. The watchdog still never sends keys. See `docs/CC_POOL_ADAPTER.md` ("Stall watchdog").
+
+### Changed
+- **Stall incidents resolve on progress, not on any screen change.** Queued channel messages and scrolling no longer resolve and reopen an incident, or restart the stall clock. An incident showing a known screen stays open until that screen is gone and the pane has done something.
+- **Recurring schedules now really get their own conversation** (see Fixed). Jobs that had been sharing one conversation each take their own session and, on cc-pool, their own pane and model; they no longer see each other's history, and a job on a primary Telegram DM no longer runs in the DM's conversation. `sched:` topics earn no priority bonus.
+
+### Fixed
+- **Scheduled jobs were all collapsed into one `general` conversation.** The topic-classify stage rewrote a `sched:<slug>` topic that was not listed in `topics`. It is now kept when bus code assigns it (the scheduler, replies into a known conversation) or a caller posts it on a `system` / `system:*` channel; other input still cannot choose it.
+- **Parked messages lost their topic and schedule model.** Draining the cc-pool park queue now passes both, so the right conversation rule and model apply, with no cold-start notice for scheduled messages.
+- **Turn ends were dropped for some conversations.** A `turn-ended` hook event for a session with no `agent_id` (rows from before that column) or a parked stamp answered `404` without marking the pane, so finished turns looked unhandled: false stall incidents, deferred model switches and early idle eviction.
+
+### Added
 - **Generic device commands: MCP tool `device(surface, op, args?, ttl_s?, wait?)`.** Sends a `command` frame to the surface's connected client (WebSocket on `/api/v1/surface/ws` or `/api/v1/intercom/ws`, and the BLE relay that reuses the same frames) and returns the device's `command_result` as `{ok,data}` or `{ok:false,reason}`; the bus adds `offline` (no client, answered at once, never queued) and `timeout` (10 s). The device's hello (or a later `capabilities` frame) carries `ops: [{op, usage}]`; op `help` is answered by the bus from that cache. Bus ops `event.publish`, `event.remove`, `widget.write`, `widget.remove` and `asset.upload` run the existing publish handlers behind the same tool. Route `POST /api/v1/surface-publish/:surface/command` (publishers only); every command and result is logged. See `docs/DEVICE_COMMANDS.md`.
 
 ### Added

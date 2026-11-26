@@ -119,7 +119,7 @@ The engine replaced `SessionTracker.dispatchJournaling()`. It ticks every `memor
 
 The bus finds the session whose `claude_session_id` (or recorded harness session id) matches, open sessions first. `404` when none matches. Events:
 
-- `turn-ended`: re-anchors the pause clock and, for cc-pool, marks the pane's turn ended (what `POST /api/v1/pool/:agentId/turn-ended` does). Never journals.
+- `turn-ended`: re-anchors the pause clock and, for cc-pool, marks the pane's turn ended (what `POST /api/v1/pool/:agentId/turn-ended` does). The pane is marked first, by harness session id, even when the answer is `404` because the bus session or its agent can't be resolved. Never journals.
 - `pre-compact`, `clear`: **preserve now, journal later**. The hook copies the transcript to a snapshot file and sends its path; the bus registers it and fires the final trigger of the same name. The next run's job lists it in `snapshots[]`.
 - `session-end`: final trigger (snapshot registered when sent).
 
