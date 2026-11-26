@@ -32,7 +32,7 @@ import type { AdapterRegistry } from '../core/registry.js';
 import type { PipelineEngine } from '../pipeline/engine.js';
 import type { CommandRegistry } from '../commands/registry.js';
 import { processInbound as defaultProcessInbound } from '../http/api.js';
-import type { InboundMessage, InboundResult, InboundAbort } from '../http/api.js';
+import type { InboundMessage, InboundResult, InboundAbort, InboundSystemOptions } from '../http/api.js';
 import type { ScheduledItem } from './types.js';
 import { defaultScheduleTopic } from './default-topic.js';
 
@@ -49,6 +49,7 @@ export interface ProcessInboundDeps {
 export type ProcessInboundFn = (
   msg: InboundMessage,
   deps: ProcessInboundDeps,
+  system?: InboundSystemOptions,
 ) => Promise<InboundResult | InboundAbort>;
 
 export interface SchedulerDeps {
@@ -209,6 +210,8 @@ export class Scheduler {
         commandRegistry: this.deps.commandRegistry,
         pauseSet: this.deps.pauseSet,
       },
+      // The schedule's own topic, on whatever channel it fires.
+      { trustedTopic: true },
     );
 
     const now = new Date().toISOString();

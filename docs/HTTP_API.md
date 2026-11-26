@@ -284,6 +284,8 @@ Runs a raw inbound message through the pipeline and enqueues one copy per route 
 | `attachments` | no | Array of `{ type: "image" \| "file", local_path, mime_type?, original_filename? }`. Allows an empty `body` |
 | `topic`, `priority`, `recipient`, `reply_to`, `metadata`, `id`, `timestamp` | no | Defaults come from the normalize stage |
 
+`topic` is kept when it is a configured topic, a `thread:` topic, or a `sched:<slug>` topic on a system channel (`system` or `system:*`), which lets a local script post into a job's own conversation. Otherwise topic rules apply and the result is `general` if none matches. A `sched:` topic on any other channel is ignored: only bus code (the scheduler, a reply into a conversation the bus already knows) may name one there.
+
 `payload.type` cannot be `slash_command`; the slash-command stage derives that from a leading `/` in the body.
 
 Responses (both `200`):

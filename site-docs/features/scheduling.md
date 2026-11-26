@@ -8,7 +8,7 @@ A schedule is a prompt, a time, and who it's "from". When it's due, the bus send
 
 - **Recurring schedules** use a cron expression, such as `0 8 * * 1-5` for 8:00 every weekday.
 - **One-off schedules** fire once at a set time.
-- **Each recurring job has its own conversation**, in a topic named after its label (for a label "Morning briefing", the topic is `sched:morning-briefing`). The job keeps its own history and doesn't interrupt your chat. If you reply to the agent's message, your reply continues your normal conversation, not the job's. One-off schedules go to the `general` topic, so they appear in your usual conversation.
+- **Each recurring job has its own conversation**, in a topic named after its label (for a label "Morning briefing", the topic is `sched:morning-briefing`). The job keeps its own history and doesn't interrupt your chat. If you reply to the agent's message, your reply continues your normal conversation, not the job's. One-off schedules go to the `general` topic, so they appear in your usual conversation. Your own local scripts can post into a job's conversation too: send the `sched:` topic to [`/api/v1/inbound`](/reference/http-api) on a `system` channel. Chat channels can't choose a `sched:` topic.
 - **Scheduled turns have reserved capacity.** With `cc-headless`, one turn slot is kept free for scheduled work by default, so a busy chat can't hold up your briefing.
 
 There are three ways to create a schedule: in `config.yaml`, by asking your agent, or through the [HTTP API](/reference/http-api#schedules).

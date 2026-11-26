@@ -26,7 +26,7 @@ Every message has a **topic**. Most of the time you don't see it, but it decides
 
 ### Topic rules
 
-Topic rules sort plain messages (not threads) into topics by keyword or pattern. The first rule that matches wins:
+Topic rules sort plain messages (not threads or scheduled jobs) into topics by keyword or pattern. The first rule that matches wins:
 
 ```yaml
 topics: [general, code, travel]

@@ -75,6 +75,10 @@ Example: an Email Watch job that should run cheap and stay off Peggy's main conv
 }
 ```
 
+The topic-classify stage keeps a `sched:` topic when the scheduler fires the job (on any channel, a primary Telegram DM included) and when a local caller posts to `/api/v1/inbound` on a system channel (`system` or `system:*`). Outside input on a chat channel cannot name one. A `sched:` topic earns no priority bonus. Other custom topics must be listed in `topics`, or they become `general`.
+
+**Capacity.** Each recurring job is its own conversation, so on `cc-pool` it takes its own pane, and the pane stays leased until it has been idle for `lease.idle_evict_ms` and another conversation needs it. Size `max_panes` for the jobs that fire within that window plus your chats. A job that finds no pane is parked and dead-lettered after `lease.park_timeout_ms`.
+
 With no `topic` given, this lands in `sched:email-watch` — its own conversation, its own pane, and (with `model: haiku`) its own cheaper model, independent of whatever Peggy's main Telegram conversation is running.
 
 ## How firing works

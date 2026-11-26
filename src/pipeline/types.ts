@@ -17,6 +17,23 @@ export function isThreadTopic(topic: string): boolean {
   return topic.startsWith(THREAD_TOPIC_PREFIX);
 }
 
+/**
+ * Reserved topic prefix for a schedule's own conversation (`sched:<slug>`, see
+ * src/scheduler/default-topic.ts). topic-classify preserves one only from a
+ * trusted source: a system channel, or bus code that sets `trustedTopic`.
+ */
+export const SCHEDULE_TOPIC_PREFIX = 'sched:';
+
+/** True when a topic names a schedule's own conversation (see SCHEDULE_TOPIC_PREFIX). */
+export function isScheduleTopic(topic: string): boolean {
+  return topic.startsWith(SCHEDULE_TOPIC_PREFIX) && topic.length > SCHEDULE_TOPIC_PREFIX.length;
+}
+
+/** True for the bus's internal channels (`system`, `system:<name>`), which no chat platform delivers to. */
+export function isSystemChannel(channel: string): boolean {
+  return channel === 'system' || channel.startsWith('system:');
+}
+
 /** Map a channel-specific thread key to the reserved `thread:<hash>` topic used for routing. */
 export function topicForThreadKey(threadKey: string): string {
   const hash = createHash('sha256').update(threadKey).digest('hex').slice(0, 16);
@@ -83,6 +100,12 @@ export interface PipelineContext {
   sessionId: string | null;
   /** Whether Stage 80 created a brand-new session (vs. extending an existing one) */
   sessionCreated: boolean;
+  /**
+   * The envelope's topic was chosen by bus code (the scheduler, or a reply
+   * into a conversation the bus already knows), not by outside input. Set only
+   * through `processInbound`'s in-process options; no HTTP caller can set it.
+   */
+  trustedTopic?: boolean;
   /** Reason the pipeline was aborted (set by the stage returning null) */
   abortReason?: string;
   /** Infrastructure references — stages read these, never mutate */

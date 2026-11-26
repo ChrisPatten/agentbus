@@ -128,6 +128,16 @@ describe('Scheduler.tick()', () => {
     processInbound = vi.fn().mockResolvedValue(successResult);
   });
 
+  it("marks the schedule's topic as bus-assigned", async () => {
+    insertItem(db, { type: 'once', topic: 'sched:weekly-review' });
+    const scheduler = new Scheduler(makeDeps(db, processInbound as ProcessInboundFn));
+
+    await scheduler.tick();
+
+    expect(processInbound.mock.calls[0]![0]).toMatchObject({ topic: 'sched:weekly-review' });
+    expect(processInbound.mock.calls[0]![2]).toEqual({ trustedTopic: true });
+  });
+
   it('fires a due once-item and marks it completed', async () => {
     const id = insertItem(db, { type: 'once' });
     const scheduler = new Scheduler(makeDeps(db, processInbound as ProcessInboundFn));

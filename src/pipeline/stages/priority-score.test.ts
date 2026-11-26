@@ -178,3 +178,11 @@ describe('priority-score stage', () => {
     expect(result).not.toBeNull();
   });
 });
+
+describe('priority-score and schedule topics', () => {
+  it('gives a sched: topic no topic bonus', async () => {
+    const result = await createPriorityScore(makeConfig())(makeCtx({ channel: 'system:peggy', topic: 'sched:morning-brief' }));
+    expect(result!.priorityScore).toBe(0);
+    expect(result!.envelope.priority).toBe('normal');
+  });
+});

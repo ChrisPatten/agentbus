@@ -201,3 +201,37 @@ describe('primary channels are exempt from topic_rules (E83)', () => {
   });
 });
 
+
+describe('schedule topics (sched:<slug>)', () => {
+  const rules = [{ topic: 'code', keywords: ['bug'] }];
+  const config = { ...makeConfig({ topic_rules: rules }), agents: { 'agent:peggy': { pending_context: { channels: ['telegram:peggy'] } } } } as unknown as AppConfig;
+  const run = async (envelope: Partial<MessageEnvelope>, trusted = false) => {
+    const ctx = makeCtx({ payload: { type: 'text', body: 'there is a bug' }, ...envelope }, config);
+    if (trusted) ctx.trustedTopic = true;
+    return (await createTopicClassify(config)(ctx))!;
+  };
+
+  it.each(['system', 'system:peggy'])('keeps one posted on the system channel %s, ahead of topic_rules', async (channel) => {
+    const result = await run({ channel, topic: 'sched:paper-inbox' });
+    expect(result.envelope.topic).toBe('sched:paper-inbox');
+    expect(result.topics).toEqual(['sched:paper-inbox']);
+  });
+
+  it.each(['telegram:peggy', 'telegram:peggy:group:-1001', 'email:peggy'])('keeps a bus-assigned one on %s', async (channel) => {
+    expect((await run({ channel, topic: 'sched:weekly-review' }, true)).envelope.topic).toBe('sched:weekly-review');
+  });
+
+  it('does not let outside input pick a conversation', async () => {
+    expect((await run({ channel: 'telegram:peggy', topic: 'sched:morning-brief' })).envelope.topic).toBe('general');
+    expect((await run({ channel: 'email', topic: 'sched:morning-brief' })).envelope.topic).toBe('code');
+    expect((await run({ channel: 'systemic', topic: 'sched:morning-brief' })).envelope.topic).toBe('code');
+  });
+
+  it('treats a bare prefix as an unrecognized topic', async () => {
+    expect((await run({ channel: 'system:peggy', topic: 'sched:' })).envelope.topic).toBe('code');
+  });
+
+  it('still rewrites other unrecognized topics from trusted sources', async () => {
+    expect((await run({ channel: 'telegram:peggy', topic: 'reports' }, true)).envelope.topic).toBe('general');
+  });
+});

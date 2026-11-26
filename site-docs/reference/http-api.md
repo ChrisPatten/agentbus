@@ -156,6 +156,8 @@ Bodies over 8 KB are refused, and more than 30 posts a minute from one `source` 
 
 The message goes through the full pipeline: deduplication, slash commands, routing and so on. The agent's reply is delivered on `channel` to `sender`.
 
+`topic` must be one of your [configured topics](/concepts/conversations-and-sessions#topic-rules), or it becomes `general` unless a topic rule matches. On a `system` channel (`system` or `system:…`), a script can also name a scheduled job's topic, such as `sched:morning-briefing`, to post into that job's conversation.
+
 ## Channel endpoints
 
 These are used by devices and apps, each with its own token. They're described on each channel's page.

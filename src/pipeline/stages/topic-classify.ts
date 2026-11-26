@@ -1,5 +1,5 @@
 import type { AppConfig } from '../../config/schema.js';
-import { isThreadTopic, type PipelineStage } from '../types.js';
+import { isScheduleTopic, isSystemChannel, isThreadTopic, type PipelineStage } from '../types.js';
 import { primaryChannels } from '../../app/main.js';
 
 /**
@@ -11,6 +11,13 @@ import { primaryChannels } from '../../app/main.js';
  * applies config.pipeline.topic_rules in order — first keyword or regex match
  * wins. Falls back to 'general'. Sets ctx.topics from the resolved topic.
  * Never aborts the pipeline.
+ *
+ * A bus-assigned schedule topic (sched:<slug>) is preserved too, so each
+ * recurring job keeps its own conversation, pane and model. Only a trusted
+ * source may name one: a system channel (local scripts posting to
+ * /api/v1/inbound) or in-process bus code (`ctx.trustedTopic`). From any other
+ * input it is classified like an unrecognized topic, so outside input cannot
+ * pick a conversation.
  *
  * E83: a channel an agent lists in `pending_context.channels` (its Telegram
  * DM) is exempt from the rules, as the app's bound sessions are: a message
@@ -44,6 +51,13 @@ export function createTopicClassify(config: AppConfig): PipelineStage {
     // Per-thread topic (thread:<hash>) — preserve so each thread keeps its own
     // conversation_id. These are set by adapters (e.g. email), not config.topics.
     if (e.topic && isThreadTopic(e.topic)) {
+      ctx.topics = [e.topic];
+      return ctx;
+    }
+
+    // A schedule's own conversation. Ahead of the primary-channel rule: a
+    // recurring job on a DM channel still gets its own conversation.
+    if (e.topic && isScheduleTopic(e.topic) && (ctx.trustedTopic === true || isSystemChannel(e.channel))) {
       ctx.topics = [e.topic];
       return ctx;
     }

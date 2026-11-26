@@ -1620,6 +1620,26 @@ describe('journaling release hook (E66 S66.9)', () => {
       expect(delivered[0]?.envelope.payload).toEqual({ type: 'text', body: 'hello' });
     });
 
+    it("resolves a parked scheduled message with its topic, schedule model and no cold-start notice", async () => {
+      const { manager, queue, paneLauncher, fetchFn } = makeManagerWithQueue({ model: 'claude-sonnet-5-5' });
+      await manager.ensureStarted();
+      const spy = vi.spyOn(manager, 'resolveRoute');
+      queue.enqueue({
+        ...parkEnvelope('conv-S'), channel: 'system:peggy', topic: 'sched:morning-brief', sender: 'system:scheduler',
+        recipient: manager.parkedRecipientId(),
+        metadata: { conversation_id: 'conv-S', scheduled: true, schedule_model: 'claude-haiku-4-5' },
+      });
+
+      await manager.drainParked();
+
+      expect(spy).toHaveBeenCalledWith('conv-S', {
+        contact_id: 'system:scheduler', channel: 'system:peggy', topic: 'sched:morning-brief',
+        scheduleModel: 'claude-haiku-4-5', background: true,
+      });
+      expect(paneLauncher.launch.mock.calls[0]![0].model).toBe('claude-haiku-4-5');
+      expect(fetchFn).not.toHaveBeenCalled();
+    });
+
     it('still exhausted, within park_timeout_ms: re-enqueued onto the same parked bucket, pool_parked_since preserved across retries', async () => {
       const { manager, queue, db } = makeManagerWithQueue({
         lease: { idle_evict_ms: 1_800_000, hard_idle_ms: 21_600_000, park_timeout_ms: 300_000 },

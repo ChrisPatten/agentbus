@@ -324,6 +324,12 @@ export interface InboundSystemOptions {
    * added by pipeline stages are. Skips follow-up capture.
    */
   systemOnly?: boolean;
+  /**
+   * The message's topic is the bus's own choice (a schedule's topic, or the
+   * topic of a conversation being replied into), so topic-classify keeps a
+   * `sched:` topic on any channel.
+   */
+  trustedTopic?: boolean;
   /** Keep only the fan-out targets this returns true for (e.g. the one agent a system turn is for). */
   routeFilter?: (route: RouteTarget) => boolean;
   /**
@@ -578,6 +584,7 @@ export async function processInbound(
     conversationId: null,
     sessionId: null,
     sessionCreated: false,
+    ...(system.trustedTopic ? { trustedTopic: true } : {}),
     config: deps.config,
     db: deps.db,
   };

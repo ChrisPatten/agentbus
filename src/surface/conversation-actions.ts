@@ -110,7 +110,7 @@ export function createConversationAction(deps: ConversationActionDeps) {
 
     let out: InboundResult | InboundAbort;
     try {
-      out = await deps.submitInbound(msg);
+      out = await deps.submitInbound(msg, { trustedTopic: true });    // the stored prompt's own conversation
     } catch (err) {
       log(`choice tap on ${prompt.id} could not be delivered: ${String(err)}`);
       deps.choices.reopen(prompt.id);                                         // the same button may be tapped again

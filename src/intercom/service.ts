@@ -1177,7 +1177,8 @@ export class IntercomService {
       };
       let result: InboundResult | InboundAbort;
       try {
-        result = await this.deps.submitInbound(inbound, { blocks: [renderSystemBlock('intercom', extra.noteLine ? `${agentNote(surface.id, this.notificationsOn)}\n${extra.noteLine}` : agentNote(surface.id, this.notificationsOn), { surface: surface.id })] });
+        // A bound reply goes back into a conversation the bus already knows, `sched:` topic included.
+        result = await this.deps.submitInbound(inbound, { ...(bound ? { trustedTopic: true } : {}), blocks: [renderSystemBlock('intercom', extra.noteLine ? `${agentNote(surface.id, this.notificationsOn)}\n${extra.noteLine}` : agentNote(surface.id, this.notificationsOn), { surface: surface.id })] });
       } catch (err) {
         this.log(`warn: submitInbound failed: ${String(err)}`);
         this.abortIfUnused(surface, interaction.id);
@@ -1511,7 +1512,7 @@ export class IntercomService {
       payload: { type: 'text', body: `[notification expired] ${n.title}` },
       metadata: { origin: 'intercom', notification_id: n.id, ...(n.key ? { notification_key: n.key } : {}), notification_expired: true },
     };
-    void this.deps.submitInbound(inbound, { systemOnly: true, blocks: [renderSystemBlock('intercom', text)] })
+    void this.deps.submitInbound(inbound, { systemOnly: true, trustedTopic: true, blocks: [renderSystemBlock('intercom', text)] })
       .then((r) => { if (!(r.queued && r.enqueued_count > 0)) this.log(`warn: expiry wake for ${n.id} not queued`); })
       .catch((err) => this.log(`warn: expiry wake for ${n.id} failed: ${String(err)}`));
   }

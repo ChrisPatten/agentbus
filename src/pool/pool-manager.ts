@@ -1400,9 +1400,16 @@ export class PoolManager {
           ? envelope.sender.slice('contact:'.length)
           : envelope.sender;
 
+        // The same context pool-route-resolve passes, so a parked message
+        // gets its topic's conversation rule, its schedule's model and no
+        // cold-start notice for a background job.
+        const scheduleModel = envelope.metadata['schedule_model'];
         const resolved = await this.resolveRoute(conversationId, {
           contact_id: contactId,
           channel: envelope.channel,
+          topic: envelope.topic,
+          scheduleModel: typeof scheduleModel === 'string' && scheduleModel.length > 0 ? scheduleModel : null,
+          background: envelope.metadata['scheduled'] === true,
         });
 
         if (resolved !== this.parkedRecipientId()) {
