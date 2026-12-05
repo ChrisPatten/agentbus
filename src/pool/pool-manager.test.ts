@@ -1946,6 +1946,117 @@ describe('journaling release hook (E66 S66.9)', () => {
     });
   });
 
+  describe('sweepOverSoftCap (lease.soft_cap_panes)', () => {
+    const MIN = 60_000;
+    /** A 4-pane pool with c1..c4 leased, idle for the given minutes (c1 most recent by default). */
+    async function leasedPool(idleMinutes: number[], lease: Record<string, unknown> = { soft_cap_panes: 2 }, extra: Partial<CcPoolInstanceConfig> = {}) {
+      const made = makeManager({
+        panes: 4,
+        on_evict: 'kill',
+        lease: { idle_evict_ms: 1_800_000, hard_idle_ms: 21_600_000, park_timeout_ms: 300_000, ...lease },
+        ...extra,
+      });
+      const { manager } = made;
+      await manager.ensureStarted();
+      for (const [i, mins] of idleMinutes.entries()) {
+        const conv = `c${i + 1}`;
+        await manager.resolveRoute(conv, extra.conversation_models && i === idleMinutes.length - 1
+          ? { contact_id: 'chris', channel: 'warm-chan' }
+          : { contact_id: 'alice', channel: 'telegram' });
+        const pane = manager.leaseStore.findByConversation(manager.poolId, conv)!;
+        manager.leaseStore.touch(manager.poolId, pane.pane_id, new Date(Date.now() - mins * MIN));
+      }
+      made.paneLauncher.release.mockClear();
+      return made;
+    }
+    const stateOf = (m: PoolManager, conv: string) => m.leaseStore.findByConversation(m.poolId, conv)?.state ?? 'released';
+
+    it('releases only panes ranked past the soft cap that are idle past over_cap_idle_ms, through on_evict', async () => {
+      // Ranked by recency: c1 (1 min), c2 (5), c3 (20), c4 (40); cap 2, default over_cap_idle_ms 15 min.
+      const { manager, paneLauncher } = await leasedPool([1, 5, 20, 40]);
+      const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+      await manager.sweepHardIdle();
+      expect(['c1', 'c2', 'c3', 'c4'].map((c) => stateOf(manager, c))).toEqual(['leased', 'leased', 'released', 'released']);
+      expect(paneLauncher.release).toHaveBeenCalledTimes(2);
+      expect(paneLauncher.release.mock.calls.every((c) => c[1] === 'kill')).toBe(true);
+      const lines = log.mock.calls.map((c) => String(c[0])).filter((l) => l.includes('soft cap 2: released'));
+      expect(lines).toHaveLength(2);
+      expect(lines[0]).toMatch(/rank 3 of 4, idle 2\d min/);
+      expect(lines[1]).toMatch(/rank 4 of 4, idle 4\d min/);
+      log.mockRestore();
+    });
+
+    it('panes within the soft cap are untouched however idle they are; over-cap panes not idle long enough stay', async () => {
+      // Every pane idle 60+ min except c4 (rank 4, 10 min) — ranking is by recency, so c4 ranks FIRST.
+      const { manager, paneLauncher } = await leasedPool([60, 70, 80, 10], { soft_cap_panes: 3, over_cap_idle_ms: 90 * MIN });
+      await manager.sweepOverSoftCap();
+      expect(paneLauncher.release).not.toHaveBeenCalled();
+      expect(['c1', 'c2', 'c3', 'c4'].map((c) => stateOf(manager, c))).toEqual(['leased', 'leased', 'leased', 'leased']);
+
+      // Lower the bar: only rank 4 (c3, 80 min) is past the cap of 3.
+      (manager as unknown as { cfg: CcPoolInstanceConfig }).cfg.lease.over_cap_idle_ms = 30 * MIN;
+      vi.spyOn(console, 'log').mockImplementation(() => {});
+      await manager.sweepOverSoftCap();
+      expect(['c1', 'c2', 'c3', 'c4'].map((c) => stateOf(manager, c))).toEqual(['leased', 'leased', 'released', 'leased']);
+      vi.restoreAllMocks();
+    });
+
+    it('is off when soft_cap_panes is unset', async () => {
+      const { manager, paneLauncher } = await leasedPool([1, 50, 60, 70], {});
+      await manager.sweepHardIdle();
+      expect(paneLauncher.release).not.toHaveBeenCalled();
+    });
+
+    it('counts a keep_warm pane toward the ranking but never releases it', async () => {
+      // c4 is warm and the most idle; cap 2. Ranks: c1, c2, c3, c4(warm).
+      const { manager } = await leasedPool([1, 2, 30, 50], { soft_cap_panes: 2 }, {
+        conversation_models: [{ match: { channel: 'warm-chan' }, model: 'haiku', keep_warm: true }],
+      });
+      vi.spyOn(console, 'log').mockImplementation(() => {});
+      await manager.sweepOverSoftCap();
+      expect(['c1', 'c2', 'c3', 'c4'].map((c) => stateOf(manager, c))).toEqual(['leased', 'leased', 'released', 'leased']);
+
+      // The warm pane holds a slot: ranked second, it pushes c3 to rank 4, past a cap of 3.
+      // (Were warm panes left out of the ranking, c3 would rank 3 and be kept.)
+      const again = await leasedPool([1, 30, 40, 2], { soft_cap_panes: 3 }, {
+        conversation_models: [{ match: { channel: 'warm-chan' }, model: 'haiku', keep_warm: true }],
+      });
+      // Ranks: c1 (1), c4 warm (2), c2 (30), c3 (40) -> only c3 is past cap 3.
+      await again.manager.sweepOverSoftCap();
+      expect(['c1', 'c2', 'c3', 'c4'].map((c) => stateOf(again.manager, c))).toEqual(['leased', 'leased', 'released', 'leased']);
+      vi.restoreAllMocks();
+    });
+
+    it('keeps a mid-turn pane (unhandled work) even when its last activity looks old', async () => {
+      const { manager, paneLauncher, db } = await leasedPool([1, 5, 20, 40]);
+      const c4 = manager.leaseStore.findByConversation(manager.poolId, 'c4')!;
+      // Delivered after the lease started, and no turn end since: the pane is mid-turn.
+      const acked = new Date(Date.parse(c4.leased_at!) + 1_000).toISOString();
+      db.prepare(
+        `INSERT INTO message_queue (id, created_at, updated_at, channel, topic, sender, recipient, status, payload, acked_at)
+         VALUES ('m-mid', ?, ?, 'telegram', 't', 'contact:x', ?, 'delivered', '{}', ?)`,
+      ).run(acked, acked, c4.agent_id, acked);
+      const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+      await manager.sweepOverSoftCap();
+      expect(stateOf(manager, 'c4')).toBe('leased');
+      expect(stateOf(manager, 'c3')).toBe('released');
+      expect(paneLauncher.release).toHaveBeenCalledTimes(1);
+      expect(log.mock.calls.some((c) => String(c[0]).includes(`keeping ${c4.pane_id} (rank 4 of 4) — mid-turn`))).toBe(true);
+      log.mockRestore();
+    });
+
+    it('only leased rows are ranked', async () => {
+      const { manager, paneLauncher } = await leasedPool([1, 5, 20, 40]);
+      // c1 and c2 stop being 'leased' (draining / launching): 2 leased rows left, at the cap.
+      for (const c of ['c1', 'c2']) {
+        const pane = manager.leaseStore.findByConversation(manager.poolId, c)!;
+        manager.leaseStore.markDraining(manager.poolId, pane.pane_id);
+      }
+      await manager.sweepOverSoftCap();
+      expect(paneLauncher.release).not.toHaveBeenCalled();
+    });
+  });
+
   describe('conversation_models (E95)', () => {
     const CHAN = 'telegram:peggy:group:-100';
     const rule = (extra: Record<string, unknown> = {}) => ({

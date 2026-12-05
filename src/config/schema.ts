@@ -409,6 +409,18 @@ const CcPoolAdapterSchema = z.object({
       hard_idle_ms: z.number().int().positive().default(21_600_000),
       /** How long (ms) a parked message waits for a free pane before erroring back. */
       park_timeout_ms: z.number().int().positive().default(300_000),
+      /**
+       * Soft cap on leased panes. When more than this many panes are leased,
+       * the ones ranked past it by recent activity are released once idle for
+       * `over_cap_idle_ms`. Unset = off. Must be at most the pool's capacity.
+       */
+      soft_cap_panes: z.number().int().min(1).optional(),
+      /**
+       * Idle time (ms) after which a leased pane ranked past `soft_cap_panes`
+       * is released. Unset = `DEFAULT_OVER_CAP_IDLE_MS` (15 min), applied by
+       * PoolManager — optional here so existing lease literals stay valid.
+       */
+      over_cap_idle_ms: z.number().int().positive().optional(),
     })
     .prefault({}),
   /** What happens to a pane on lease release: clear its screen/context, or kill and relaunch it. */
@@ -1593,11 +1605,19 @@ export function getCcPoolInstances(config: AppConfig): CcPoolInstanceConfig[] {
   if (!pool) return [];
 
   const checkGrowth = (cfg: CcPoolAdapterConfig, name: string | null) => {
+    const label = name === null ? 'cc-pool config' : `cc-pool instance "${name}"`;
     if (cfg.growth === 'fixed' && cfg.max_panes !== undefined && cfg.max_panes < cfg.panes) {
-      const label = name === null ? 'cc-pool config' : `cc-pool instance "${name}"`;
       throw new Error(
         `${label} has growth: 'fixed' with max_panes (${cfg.max_panes}) below panes ` +
           `(${cfg.panes}) — fixed pools ignore max_panes, so remove it or set it to at least panes`,
+      );
+    }
+    const softCap = cfg.lease?.soft_cap_panes;
+    const capacity = cfg.growth === 'dynamic' ? (cfg.max_panes ?? cfg.panes) : cfg.panes;
+    if (softCap !== undefined && softCap > capacity) {
+      throw new Error(
+        `${label} has lease.soft_cap_panes (${softCap}) above the pool's capacity (${capacity}: ` +
+          `${cfg.growth === 'dynamic' ? 'max_panes' : 'panes'}) — it can never be exceeded, so lower it or remove it`,
       );
     }
   };

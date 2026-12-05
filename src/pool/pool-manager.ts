@@ -93,6 +93,8 @@ export const PERMISSION_DIALOG_PATTERN = /esc to cancel/i;
  */
 /** Default interval (ms) for start()'s recurring sweepHardIdle()+drainParked() tick. */
 const DEFAULT_SWEEP_INTERVAL_MS = 60_000;
+/** `lease.over_cap_idle_ms` when unset: 15 minutes. */
+export const DEFAULT_OVER_CAP_IDLE_MS = 900_000;
 /** Max parked messages processed per drainParked() call, to bound one tick's work. */
 const PARK_DRAIN_BATCH_SIZE = 20;
 /** Tail length (lines) captured from a dead pane for reconcileLiveness()'s restart notice. */
@@ -1296,31 +1298,95 @@ export class PoolManager {
       .filter((r) => !(r.conversation_id && this.warmConversationIds.has(r.conversation_id)));
 
     for (const row of idleRows) {
-      if (row.conversation_id) {
-        const hookStarted = new Date().toISOString();
-        await this.beforeRelease({
-          reason: 'release', poolAgentId: toPrefixedAgentId(this.cfg.agent_id), paneId: row.pane_id,
-          paneAgentId: row.agent_id, conversationId: row.conversation_id, claudeSessionId: row.claude_session_id,
-        });
-        // E66 — the hook may have waited minutes for a journal run (which
-        // itself holds new messages). Keep the pane if the conversation came
-        // back to life meanwhile.
-        if (this.revivedSince(row, hookStarted)) {
-          console.log(`[pool:${this.poolId}] sweepHardIdle: ${row.pane_id} is active again; not releasing`);
-          continue;
-        }
+      await this.releaseIdleLease(row, 'sweepHardIdle');
+    }
+
+    await this.sweepOverSoftCap();
+  }
+
+  /**
+   * Soft cap (`lease.soft_cap_panes`; off when unset). Ranks the pool's
+   * `leased` panes by `last_activity_at`, most recent first, and releases
+   * each pane ranked past the soft cap that has been idle for at least
+   * `lease.over_cap_idle_ms` (default 15 min), through the same release path
+   * as the hard-idle sweep (release hook and journal wait, `on_evict`).
+   * Only `leased` rows are ranked. keep_warm panes count toward the ranking
+   * (they hold a slot) but are never released. A pane with unhandled work
+   * (`getUnhandledSince`: a delivered message no turn end has followed yet —
+   * it is mid-turn however old its `last_activity_at` looks) is kept.
+   * Runs at the end of `sweepHardIdle()`, so after the hard-idle releases
+   * and before `shrinkToCap()` on each sweep tick.
+   */
+  async sweepOverSoftCap(): Promise<void> {
+    const softCap = this.cfg.lease.soft_cap_panes;
+    if (softCap === undefined) return;
+    const idleMs = this.cfg.lease.over_cap_idle_ms ?? DEFAULT_OVER_CAP_IDLE_MS;
+    const leased = this.leaseStore
+      .list(this.poolId)
+      .filter((r) => r.state === 'leased')
+      .sort(
+        (a, b) =>
+          (b.last_activity_at ?? '').localeCompare(a.last_activity_at ?? '') || a.pane_id.localeCompare(b.pane_id),
+      );
+    if (leased.length <= softCap) return;
+
+    const now = Date.now();
+    for (const [i, row] of leased.entries()) {
+      const rank = i + 1;
+      if (rank <= softCap) continue;
+      if (row.conversation_id && this.warmConversationIds.has(row.conversation_id)) continue;
+      if (!row.last_activity_at) continue;
+      const idleFor = now - Date.parse(row.last_activity_at);
+      if (!(idleFor >= idleMs)) continue;
+      if (getUnhandledSince(this.db, row) !== null) {
+        console.log(
+          `[pool:${this.poolId}] soft cap ${softCap}: keeping ${row.pane_id} (rank ${rank} of ${leased.length}) — mid-turn`,
+        );
+        continue;
       }
-      try {
-        await this.paneLauncher.release(row.pane_id, this.cfg.on_evict);
-      } catch (err) {
-        console.error(
-          `[pool:${this.poolId}] sweepHardIdle: failed to release pane ${row.pane_id} ` +
-            `(on_evict=${this.cfg.on_evict}) — freeing the lease anyway:`,
-          err,
+      const released = await this.releaseIdleLease(row, 'soft cap');
+      if (released) {
+        console.log(
+          `[pool:${this.poolId}] soft cap ${softCap}: released ${row.pane_id} (rank ${rank} of ${leased.length}, ` +
+            `idle ${Math.floor(idleFor / 60_000)} min, conversation ${row.conversation_id?.slice(0, 8) ?? 'none'})`,
         );
       }
-      this.leaseStore.release(this.poolId, row.pane_id);
     }
+  }
+
+  /**
+   * The idle-release sequence shared by `sweepHardIdle()` and
+   * `sweepOverSoftCap()`: the release hook (E66 journal wait), then — unless
+   * the conversation came back to life meanwhile — `paneLauncher.release`
+   * with `on_evict` (best-effort) and `leaseStore.release`. Returns whether
+   * the lease was released.
+   */
+  private async releaseIdleLease(row: PoolLeaseRow, caller: string): Promise<boolean> {
+    if (row.conversation_id) {
+      const hookStarted = new Date().toISOString();
+      await this.beforeRelease({
+        reason: 'release', poolAgentId: toPrefixedAgentId(this.cfg.agent_id), paneId: row.pane_id,
+        paneAgentId: row.agent_id, conversationId: row.conversation_id, claudeSessionId: row.claude_session_id,
+      });
+      // E66 — the hook may have waited minutes for a journal run (which
+      // itself holds new messages). Keep the pane if the conversation came
+      // back to life meanwhile.
+      if (this.revivedSince(row, hookStarted)) {
+        console.log(`[pool:${this.poolId}] ${caller}: ${row.pane_id} is active again; not releasing`);
+        return false;
+      }
+    }
+    try {
+      await this.paneLauncher.release(row.pane_id, this.cfg.on_evict);
+    } catch (err) {
+      console.error(
+        `[pool:${this.poolId}] ${caller}: failed to release pane ${row.pane_id} ` +
+          `(on_evict=${this.cfg.on_evict}) — freeing the lease anyway:`,
+        err,
+      );
+    }
+    this.leaseStore.release(this.poolId, row.pane_id);
+    return true;
   }
 
   /**

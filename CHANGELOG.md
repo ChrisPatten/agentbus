@@ -11,6 +11,7 @@ Versions are tracked via `package.json` and git tags (`vX.Y.Z`), created with
 ## [Unreleased]
 
 ### Added
+- **cc-pool soft cap: `lease.soft_cap_panes` and `lease.over_cap_idle_ms`.** Optional (off unless `soft_cap_panes` is set). On each sweep tick, after the hard-idle release, leased panes are ranked by recent activity; any ranked past `soft_cap_panes` and idle for `over_cap_idle_ms` (default 15 min) is released through the normal release path (journal wait, `on_evict`), with its rank and idle minutes logged. `keep_warm` panes count toward the ranking but are kept, and a mid-turn pane (unhandled work) is never released. `soft_cap_panes` must be between 1 and the pool's capacity.
 - **cc-pool stall alerts (E52).** bus-core now alerts you itself, straight through a platform adapter with no agent or model involved, when a pane stays stuck. New `watchdog.alert_channel`, `alert_after_ms` (15 min), `pattern_alert_after_ms` (1 min) and `remind_after_ms` (6 h); alerts need `alert_contact` and `alert_channel`. The Claude usage-limit menu and notice are recognized (incident class `known_screen`, pattern `usage_limit`), named in plain words with the on-screen reset time, and alerted promptly. One alert per stall episode, surviving restarts, with a reminder only after `remind_after_ms`. The watchdog still never sends keys. See `docs/CC_POOL_ADAPTER.md` ("Stall watchdog").
 
 ### Changed
