@@ -20,6 +20,7 @@ import {
   type AcquireResult,
   type PoolLeaseRow,
   derivePaneAgentId,
+  toBareAgentId,
   toPrefixedAgentId,
 } from './types.js';
 
@@ -118,20 +119,27 @@ export class LeaseStore {
       // 3. Grow: insert a brand-new pane row, only for `dynamic` pools under
       // their `maxPanes` ceiling. `acquire()` doesn't know tmux naming
       // conventions (that's a later story) — it only synthesizes the DB-side
-      // pane_id/agent_id. Both are derived from counts captured in THIS
-      // transaction, so repeated growth (and the pane index used for
-      // agent-id derivation) is race-safe.
+      // pane_id/agent_id, from the rows read in THIS transaction, so repeated
+      // growth is race-safe. Rows can be deleted out of order (`beginPrune()`
+      // when `max_panes` is lowered), so neither is derived from a row count:
+      // the grow number is the highest existing `grow-N` suffix + 1, and the
+      // pane index behind the agent id is past every index already in use
+      // (and past the seeded `panes` range), so neither can collide with a
+      // surviving row.
       if (opts.growth === 'dynamic') {
-        const totalRow = this.db
-          .prepare(`SELECT COUNT(*) AS n FROM pool_leases WHERE pool_id = ?`)
-          .get(poolId) as { n: number };
-        if (totalRow.n < opts.maxPanes) {
-          const growRow = this.db
-            .prepare(`SELECT COUNT(*) AS n FROM pool_leases WHERE pool_id = ? AND pane_id LIKE ?`)
-            .get(poolId, `${poolId}:grow-%`) as { n: number };
-          const newPaneId = `${poolId}:grow-${growRow.n + 1}`;
-          const paneIndex = totalRow.n + 1;
-          const newAgentId = toPrefixedAgentId(derivePaneAgentId(opts.poolAgentId, paneIndex));
+        const rows = this.db
+          .prepare(`SELECT pane_id, agent_id FROM pool_leases WHERE pool_id = ?`)
+          .all(poolId) as Array<{ pane_id: string; agent_id: string }>;
+        if (rows.length < opts.maxPanes) {
+          const newPaneId = `${poolId}:grow-${maxGrowNumber(poolId, rows.map((r) => r.pane_id)) + 1}`;
+          const usedAgentIds = new Set(rows.map((r) => r.agent_id));
+          let paneIndex = Math.max(opts.panes, maxPaneIndex(opts.poolAgentId, rows.map((r) => r.agent_id))) + 1;
+          let newAgentId = toPrefixedAgentId(derivePaneAgentId(opts.poolAgentId, paneIndex));
+          // Belt and braces: an agent id stored in a form maxPaneIndex() didn't parse.
+          while (usedAgentIds.has(newAgentId)) {
+            paneIndex++;
+            newAgentId = toPrefixedAgentId(derivePaneAgentId(opts.poolAgentId, paneIndex));
+          }
 
           this.db
             .prepare(
@@ -204,6 +212,63 @@ export class LeaseStore {
     });
 
     return run();
+  }
+
+  /**
+   * Shrink step 1 (dynamic pools whose `max_panes` was lowered): pick the
+   * `free` rows to remove so the pool has at most `maxRows` rows, and mark
+   * them 'draining' in one transaction so `acquire()` can no longer claim
+   * them while the caller kills their windows. Returns the rows marked.
+   *
+   * Only `free` rows are taken; `leased`/`launching`/`draining`/`dead` rows
+   * are never touched, so if those alone exceed the cap the pool stays over
+   * it until they free up and a later call prunes them. Rows in `keepPaneIds`
+   * (the seeded `1..panes` slots, which `seedPanes()` would only re-insert)
+   * are never taken. Order: `grow-N` rows, highest N first, then any other
+   * row (a seeded slot above a lowered `panes`), highest index first.
+   *
+   * The marked rows keep counting toward the pool's size and grow numbering
+   * until `deletePruned()` removes them, so a pane id being pruned can't be
+   * handed out again by growth in the meantime.
+   */
+  beginPrune(poolId: string, maxRows: number, keepPaneIds: ReadonlySet<string> = new Set()): PoolLeaseRow[] {
+    const run = this.db.transaction((): PoolLeaseRow[] => {
+      const rows = this.list(poolId);
+      const excess = rows.length - Math.max(0, maxRows);
+      if (excess <= 0) return [];
+      const candidates = rows
+        .filter((r) => r.state === 'free' && !keepPaneIds.has(r.pane_id))
+        .sort((a, b) => {
+          const ga = growNumber(poolId, a.pane_id);
+          const gb = growNumber(poolId, b.pane_id);
+          if (ga !== null || gb !== null) return (gb ?? -1) - (ga ?? -1);
+          return trailingNumber(b.pane_id) - trailingNumber(a.pane_id) || b.pane_id.localeCompare(a.pane_id);
+        })
+        .slice(0, excess);
+      const mark = this.db.prepare(
+        `UPDATE pool_leases SET state = 'draining' WHERE pool_id = ? AND pane_id = ? AND state = 'free'`,
+      );
+      const marked: PoolLeaseRow[] = [];
+      for (const row of candidates) {
+        if (mark.run(poolId, row.pane_id).changes > 0) marked.push({ ...row, state: 'draining' });
+      }
+      return marked;
+    });
+    return run();
+  }
+
+  /**
+   * Shrink step 2: delete rows `beginPrune()` marked, once their windows are
+   * gone. Only a row still 'draining' with no conversation is deleted — one
+   * something else has since released or claimed is left alone. Returns the
+   * pane ids actually deleted.
+   */
+  deletePruned(poolId: string, paneIds: readonly string[]): string[] {
+    const del = this.db.prepare(
+      `DELETE FROM pool_leases WHERE pool_id = ? AND pane_id = ? AND state = 'draining' AND conversation_id IS NULL`,
+    );
+    const run = this.db.transaction((ids: readonly string[]) => ids.filter((id) => del.run(poolId, id).changes > 0));
+    return run(paneIds);
   }
 
   /**
@@ -403,4 +468,36 @@ export class LeaseStore {
       )
       .all(poolId, cutoffIso) as PoolLeaseRow[];
   }
+}
+
+// ── Pane numbering helpers ───────────────────────────────────────────────────
+
+/** "peggy:grow-7" (pool "peggy") -> 7; null for any other pane id. */
+function growNumber(poolId: string, paneId: string): number | null {
+  const prefix = `${poolId}:grow-`;
+  if (!paneId.startsWith(prefix)) return null;
+  const rest = paneId.slice(prefix.length);
+  return /^\d+$/.test(rest) ? Number(rest) : null;
+}
+
+/** Highest `grow-N` number among `paneIds`, 0 when there is none. */
+function maxGrowNumber(poolId: string, paneIds: readonly string[]): number {
+  return paneIds.reduce((max, id) => Math.max(max, growNumber(poolId, id) ?? 0), 0);
+}
+
+/** Highest pane index N among agent ids of the form `derivePaneAgentId(poolAgentId, N)`, 0 when there is none. */
+function maxPaneIndex(poolAgentId: string, agentIds: readonly string[]): number {
+  const prefix = derivePaneAgentId(poolAgentId, 0).replace(/0$/, '');
+  return agentIds.reduce((max, id) => {
+    const bare = toBareAgentId(id);
+    if (!bare.startsWith(prefix)) return max;
+    const rest = bare.slice(prefix.length);
+    return /^\d+$/.test(rest) ? Math.max(max, Number(rest)) : max;
+  }, 0);
+}
+
+/** Trailing integer of a pane id ("peggy-pool:4" -> 4), -1 when there is none. */
+function trailingNumber(paneId: string): number {
+  const m = /(\d+)$/.exec(paneId);
+  return m ? Number(m[1]) : -1;
 }

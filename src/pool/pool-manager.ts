@@ -252,6 +252,8 @@ export class PoolManager {
   private releaseHook: PoolReleaseHook | undefined;
   private readonly paneLauncher: PaneLauncher;
   private readonly tmux: TmuxController;
+  /** Pane ids `shrinkToCap()` has marked 'draining' and is removing. */
+  private readonly pruning = new Set<string>();
   private readonly busBaseUrl: string;
   private readonly queue: MessageQueue | undefined;
   private readonly fetchFn: typeof fetch;
@@ -423,6 +425,65 @@ export class PoolManager {
       });
     }
     this.leaseStore.seedPanes(this.poolId, panes);
+    await this.shrinkToCap(new Set(panes.map((p) => p.paneId)));
+  }
+
+  /**
+   * Gives back capacity when a `growth: dynamic` pool's `max_panes` has been
+   * lowered: `pool_leases` rows otherwise never shrink, and `acquire()`
+   * claims any `free` row before it considers the cap, so a pool that once
+   * grew to 9 rows would keep using 9 panes under `max_panes: 5`.
+   *
+   * Removes `free` rows (highest `grow-N` first, never the seeded
+   * `1..panes` slots) until the pool has at most `max_panes` rows, killing
+   * each one's tmux window if it has one. `leased`/`launching`/`draining`
+   * rows are never touched; if they alone exceed the cap they are pruned on
+   * a later pass, once freed. Runs from `ensureStarted()` and on every sweep
+   * tick (after the hard-idle sweep frees panes). Rows are marked 'draining'
+   * before the kill, so nothing can claim one mid-prune, and deleted after.
+   * Never throws. No-op for `growth: fixed`.
+   */
+  async shrinkToCap(keepPaneIds?: ReadonlySet<string>): Promise<void> {
+    if (this.cfg.growth !== 'dynamic') return;
+    const cap = this.cfg.max_panes ?? this.cfg.panes;
+    const keep = keepPaneIds ?? this.seededPaneIds();
+    let marked: PoolLeaseRow[] = [];
+    try {
+      marked = this.leaseStore.beginPrune(this.poolId, cap, keep);
+      if (marked.length === 0) return;
+      for (const row of marked) this.pruning.add(row.pane_id);
+      const killed: string[] = [];
+      for (const row of marked) {
+        try {
+          await this.tmux.killWindow(row.pane_id); // a missing window counts as killed
+          killed.push(row.pane_id);
+        } catch (err) {
+          // Keep the row (back to 'free') rather than orphan a live window; a later pass retries.
+          console.error(`[pool:${this.poolId}] shrinkToCap: killWindow failed for ${row.pane_id}; keeping it for now:`, err);
+          if (this.leaseStore.findByPane(this.poolId, row.pane_id)?.state === 'draining') {
+            this.leaseStore.release(this.poolId, row.pane_id);
+          }
+        }
+      }
+      const deleted = new Set(this.leaseStore.deletePruned(this.poolId, killed));
+      const remaining = this.leaseStore.list(this.poolId).length;
+      console.log(
+        `[pool:${this.poolId}] max_panes=${cap}: pruned ${deleted.size} free pane(s) ` +
+          `[${marked.filter((r) => deleted.has(r.pane_id)).map((r) => `${r.pane_id} (${r.agent_id})`).join(', ')}]; ` +
+          `${remaining} row(s) left`,
+      );
+    } catch (err) {
+      console.error(`[pool:${this.poolId}] shrinkToCap failed:`, err);
+    } finally {
+      for (const row of marked) this.pruning.delete(row.pane_id);
+    }
+  }
+
+  /** The pane ids `ensureStarted()` seeds (`1..panes`). */
+  private seededPaneIds(): Set<string> {
+    const ids = new Set<string>();
+    for (let i = 1; i <= this.cfg.panes; i++) ids.add(`${this.cfg.tmux_session}:${derivePaneWindowName(i)}`);
+    return ids;
   }
 
   /**
@@ -1144,7 +1205,10 @@ export class PoolManager {
   async reconcileLiveness(): Promise<void> {
     const allRows = this.leaseStore.list(this.poolId);
 
-    const liveCheckRows = allRows.filter((row) => row.state === 'leased' || row.state === 'draining');
+    // Rows shrinkToCap() is pruning are 'draining' with no window by design.
+    const liveCheckRows = allRows.filter(
+      (row) => (row.state === 'leased' || row.state === 'draining') && !this.pruning.has(row.pane_id),
+    );
     for (const row of liveCheckRows) {
       try {
         const alive = await this.tmux.paneAlive(row.pane_id);
@@ -1521,6 +1585,8 @@ export class PoolManager {
     } catch (err) {
       console.error(`[pool:${this.poolId}] sweepHardIdle() tick failed:`, err);
     }
+    // Never throws. Gives back panes freed above a lowered max_panes.
+    await this.shrinkToCap();
     try {
       await this.drainParked();
     } catch (err) {

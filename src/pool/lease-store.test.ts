@@ -143,7 +143,7 @@ describe('LeaseStore', () => {
       const result = assertKind(store.acquire('peggy-pool', 'conv-2', baseOpts({ growth: 'dynamic', maxPanes: 3 })), 'grow');
 
       expect(result.lease.pane_id).toBe('peggy-pool:grow-1');
-      // paneIndex = total existing rows (1) + 1 = 2 -> derivePaneAgentId('peggy', 2)
+      // paneIndex = highest index in use (1) + 1 = 2 -> derivePaneAgentId('peggy', 2)
       expect(result.lease.agent_id).toBe('agent:peggy-pool-2');
       expect(result.lease.state).toBe('launching');
       expect(result.lease.conversation_id).toBe('conv-2');
@@ -529,6 +529,119 @@ describe('LeaseStore', () => {
       const ev = assertKind(store.acquire('p', 'conv-b', baseOpts({ now, idleEvictMs: 1000 })), 'evict');
       expect(ev.lease.last_turn_ended_at).toBeNull();
       expect(store.list('p')[0].last_turn_ended_at).toBeNull();
+    });
+  });
+
+  describe('shrinking (lowered max_panes) and growth naming after gaps', () => {
+    /** The live layout this was written for: seeded 1..3 plus grow-1..grow-6 (agent ids pool-4..pool-9). */
+    function seedGrown(store: LeaseStore, pool = 'peggy'): void {
+      store.seedPanes(pool, [1, 2, 3].map((i) => ({ paneId: `peggy-pool:${i}`, agentId: `agent:peggy-pool-${i}` })));
+      store.seedPanes(pool, [1, 2, 3, 4, 5, 6].map((n) => ({ paneId: `${pool}:grow-${n}`, agentId: `agent:peggy-pool-${n + 3}` })));
+    }
+    const SEEDED = new Set(['peggy-pool:1', 'peggy-pool:2', 'peggy-pool:3']);
+    const opts = (o: Partial<AcquireOptions> = {}) => baseOpts({ growth: 'dynamic', panes: 3, maxPanes: 5, ...o });
+    const ids = (store: LeaseStore) => store.list('peggy').map((r) => r.pane_id).sort();
+
+    it('beginPrune marks the highest-numbered free grow rows draining, down to the cap, and deletePruned removes them', () => {
+      const store = new LeaseStore(makeDb());
+      seedGrown(store);
+      const marked = store.beginPrune('peggy', 5, SEEDED);
+      expect(marked.map((r) => r.pane_id)).toEqual(['peggy:grow-6', 'peggy:grow-5', 'peggy:grow-4', 'peggy:grow-3']);
+      expect(marked.every((r) => r.state === 'draining')).toBe(true);
+      expect(store.findByPane('peggy', 'peggy:grow-6')?.state).toBe('draining');
+      // While marked, nothing can claim them and they still count toward the cap.
+      const bound = assertKind(store.acquire('peggy', 'conv-1', opts()), 'bound');
+      expect(bound.lease.pane_id).not.toMatch(/grow-[3-6]$/);
+
+      expect(store.deletePruned('peggy', marked.map((r) => r.pane_id))).toHaveLength(4);
+      expect(ids(store)).toEqual(['peggy-pool:1', 'peggy-pool:2', 'peggy-pool:3', 'peggy:grow-1', 'peggy:grow-2']);
+    });
+
+    it('never prunes leased/launching/draining/dead rows or the seeded slots; stays over the cap when only those remain', () => {
+      const store = new LeaseStore(makeDb());
+      seedGrown(store);
+      // Occupy grow-6 (leased), grow-5 (launching), grow-4 (dead), grow-3 (draining) and a seeded slot.
+      const db = (store as unknown as { db: import('better-sqlite3').Database }).db;
+      db.prepare(`UPDATE pool_leases SET state='leased', conversation_id='c6' WHERE pane_id='peggy:grow-6'`).run();
+      db.prepare(`UPDATE pool_leases SET state='launching', conversation_id='c5' WHERE pane_id='peggy:grow-5'`).run();
+      db.prepare(`UPDATE pool_leases SET state='dead' WHERE pane_id='peggy:grow-4'`).run();
+      db.prepare(`UPDATE pool_leases SET state='draining', conversation_id='c3' WHERE pane_id='peggy:grow-3'`).run();
+
+      // 9 rows, cap 5 -> 4 excess, but only grow-2 and grow-1 are free and prunable.
+      const marked = store.beginPrune('peggy', 5, SEEDED);
+      expect(marked.map((r) => r.pane_id)).toEqual(['peggy:grow-2', 'peggy:grow-1']);
+      store.deletePruned('peggy', marked.map((r) => r.pane_id));
+      expect(store.list('peggy')).toHaveLength(7);
+      expect(store.findByPane('peggy', 'peggy:grow-6')?.state).toBe('leased');
+      expect(store.findByPane('peggy', 'peggy:grow-3')?.conversation_id).toBe('c3');
+
+      // Cap below the seeded count: seeded slots are kept regardless.
+      const db2 = new LeaseStore(makeDb());
+      seedGrown(db2);
+      db2.deletePruned('peggy', db2.beginPrune('peggy', 1, SEEDED).map((r) => r.pane_id));
+      expect(ids(db2)).toEqual(['peggy-pool:1', 'peggy-pool:2', 'peggy-pool:3']);
+    });
+
+    it('beginPrune is a no-op at or under the cap', () => {
+      const store = new LeaseStore(makeDb());
+      seedGrown(store);
+      expect(store.beginPrune('peggy', 9, SEEDED)).toEqual([]);
+      expect(store.beginPrune('peggy', 12, SEEDED)).toEqual([]);
+      expect(store.list('peggy').every((r) => r.state === 'free')).toBe(true);
+    });
+
+    it('prunes stale seeded slots above a lowered `panes` after grow rows, highest index first', () => {
+      const store = new LeaseStore(makeDb());
+      store.seedPanes('peggy', [1, 2, 3, 4, 5].map((i) => ({ paneId: `peggy-pool:${i}`, agentId: `agent:peggy-pool-${i}` })));
+      store.seedPanes('peggy', [{ paneId: 'peggy:grow-1', agentId: 'agent:peggy-pool-6' }]);
+      const marked = store.beginPrune('peggy', 3, SEEDED);
+      expect(marked.map((r) => r.pane_id)).toEqual(['peggy:grow-1', 'peggy-pool:5', 'peggy-pool:4']);
+    });
+
+    it('deletePruned leaves a row that was released or re-claimed after it was marked', () => {
+      const store = new LeaseStore(makeDb());
+      seedGrown(store);
+      const marked = store.beginPrune('peggy', 7, SEEDED); // grow-6, grow-5
+      store.release('peggy', 'peggy:grow-6'); // back to free
+      expect(store.deletePruned('peggy', marked.map((r) => r.pane_id))).toEqual(['peggy:grow-5']);
+      expect(store.findByPane('peggy', 'peggy:grow-6')?.state).toBe('free');
+    });
+
+    it('growth after an out-of-order gap picks a grow number and agent id no surviving row uses', () => {
+      const store = new LeaseStore(makeDb());
+      store.seedPanes('peggy', [1, 2, 3].map((i) => ({ paneId: `peggy-pool:${i}`, agentId: `agent:peggy-pool-${i}` })));
+      // grow-1 (pool-4) was pruned; grow-2 (pool-5) survived.
+      store.seedPanes('peggy', [{ paneId: 'peggy:grow-2', agentId: 'agent:peggy-pool-5' }]);
+      for (const c of ['c1', 'c2', 'c3', 'c4']) assertKind(store.acquire('peggy', c, opts()), 'bound');
+
+      // Old naming would have produced grow-2 / pool-5 (count of grow rows + 1, total rows + 1): both taken.
+      const grown = assertKind(store.acquire('peggy', 'c5', opts()), 'grow');
+      expect(grown.lease.pane_id).toBe('peggy:grow-3');
+      expect(grown.lease.agent_id).toBe('agent:peggy-pool-6');
+      const agentIds = store.list('peggy').map((r) => r.agent_id);
+      expect(new Set(agentIds).size).toBe(agentIds.length);
+    });
+
+    it('growth never takes an agent id inside the seeded `panes` range, even when those rows are missing', () => {
+      const store = new LeaseStore(makeDb());
+      store.seedPanes('peggy', [{ paneId: 'peggy-pool:1', agentId: 'agent:peggy-pool-1' }]);
+      assertKind(store.acquire('peggy', 'c1', opts({ panes: 3 })), 'bound');
+      const grown = assertKind(store.acquire('peggy', 'c2', opts({ panes: 3 })), 'grow');
+      expect(grown.lease.pane_id).toBe('peggy:grow-1');
+      expect(grown.lease.agent_id).toBe('agent:peggy-pool-4');
+    });
+
+    it('growth counts agent ids stored in bare form too', () => {
+      const store = new LeaseStore(makeDb());
+      store.seedPanes('peggy', [
+        { paneId: 'peggy-pool:1', agentId: 'agent:peggy-pool-1' },
+        { paneId: 'peggy:legacy', agentId: 'peggy-pool-2' }, // bare form, not prefixed
+      ]);
+      assertKind(store.acquire('peggy', 'c1', opts({ panes: 1 })), 'bound');
+      assertKind(store.acquire('peggy', 'c2', opts({ panes: 1 })), 'bound');
+      const grown = assertKind(store.acquire('peggy', 'c3', opts({ panes: 1 })), 'grow');
+      // maxPaneIndex() reads both forms, so pool-2 is seen as taken.
+      expect(grown.lease.agent_id).toBe('agent:peggy-pool-3');
     });
   });
 

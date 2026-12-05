@@ -165,6 +165,95 @@ describe('PoolManager', () => {
     });
   });
 
+  describe('shrinkToCap (lowered max_panes)', () => {
+    function makeGrown(cfgOverrides: Partial<CcPoolInstanceConfig> = {}) {
+      const db = makeDb();
+      const cfg = makeCfg({ panes: 3, growth: 'dynamic', max_panes: 5, ...cfgOverrides });
+      const tmux = makeFakeTmux();
+      const manager = new PoolManager({
+        transcriptExists: () => true, cfg, db, busBaseUrl: 'http://127.0.0.1:3000',
+        paneLauncher: makeFakeLauncher(), tmux, fetchFn: makeFakeFetch() as unknown as typeof fetch,
+      });
+      // The live layout: seeded 1..3 plus grow-1..grow-6 left over from max_panes: 10.
+      manager.leaseStore.seedPanes(manager.poolId, [1, 2, 3, 4, 5, 6].map((n) => ({
+        paneId: `${manager.poolId}:grow-${n}`, agentId: `agent:peggy-pool-${n + 3}`,
+      })));
+      return { manager, tmux, db };
+    }
+
+    it('ensureStarted prunes free grow rows down to max_panes, highest first, and kills their windows', async () => {
+      const { manager, tmux, db } = makeGrown();
+      db.prepare(`UPDATE pool_leases SET state='leased', conversation_id='c2' WHERE pane_id=?`).run(`${manager.poolId}:grow-2`);
+      const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+
+      await manager.ensureStarted();
+
+      const ids = manager.leaseStore.list(manager.poolId).map((r) => r.pane_id).sort();
+      expect(ids).toEqual(['peggy-pool:1', 'peggy-pool:2', 'peggy-pool:3', `${manager.poolId}:grow-1`, `${manager.poolId}:grow-2`]);
+      expect(tmux.killWindow.mock.calls.map((c) => c[0])).toEqual(
+        [6, 5, 4, 3].map((n) => `${manager.poolId}:grow-${n}`),
+      );
+      expect(log.mock.calls.some((c) => String(c[0]).includes('pruned 4 free pane(s)') && String(c[0]).includes('grow-6'))).toBe(true);
+      log.mockRestore();
+    });
+
+    it('leaves busy rows alone and prunes them on a later pass once they are free', async () => {
+      const { manager, db } = makeGrown();
+      for (const n of [3, 4, 5, 6]) {
+        db.prepare(`UPDATE pool_leases SET state='leased', conversation_id=? WHERE pane_id=?`).run(`c${n}`, `${manager.poolId}:grow-${n}`);
+      }
+      vi.spyOn(console, 'log').mockImplementation(() => {});
+      await manager.ensureStarted();
+      // Only grow-1 and grow-2 were free: 9 - 2 = 7 rows, still over the cap of 5.
+      expect(manager.leaseStore.list(manager.poolId)).toHaveLength(7);
+
+      manager.leaseStore.release(manager.poolId, `${manager.poolId}:grow-6`);
+      manager.leaseStore.release(manager.poolId, `${manager.poolId}:grow-3`);
+      await manager.shrinkToCap();
+      const ids = manager.leaseStore.list(manager.poolId).map((r) => r.pane_id);
+      expect(ids).toHaveLength(5);
+      expect(ids).not.toContain(`${manager.poolId}:grow-6`);
+      expect(ids).not.toContain(`${manager.poolId}:grow-3`);
+      vi.restoreAllMocks();
+    });
+
+    it('keeps a row (back to free) when its window kill fails, and does not run under growth: fixed', async () => {
+      const { manager, tmux } = makeGrown({ max_panes: 8 });
+      tmux.killWindow.mockRejectedValueOnce(new Error('tmux exploded'));
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      vi.spyOn(console, 'log').mockImplementation(() => {});
+      await manager.ensureStarted();
+      const grow6 = manager.leaseStore.findByPane(manager.poolId, `${manager.poolId}:grow-6`);
+      expect(grow6?.state).toBe('free');
+      expect(manager.leaseStore.list(manager.poolId)).toHaveLength(9);
+      await manager.shrinkToCap(); // retried on the next pass
+      expect(manager.leaseStore.list(manager.poolId)).toHaveLength(8);
+
+      const fixed = makeGrown({ growth: 'fixed', max_panes: 5 });
+      await fixed.manager.ensureStarted();
+      expect(fixed.manager.leaseStore.list(fixed.manager.poolId)).toHaveLength(9);
+      expect(fixed.tmux.killWindow).not.toHaveBeenCalled();
+      vi.restoreAllMocks();
+    });
+
+    it('reconcileLiveness does not treat a row mid-prune as a dead draining pane', async () => {
+      const { manager, tmux, db } = makeGrown();
+      tmux.paneAlive.mockResolvedValue(false);
+      let reconciled: Promise<void> | null = null;
+      tmux.killWindow.mockImplementationOnce(async () => {
+        // Runs while grow-6 is marked 'draining' for the prune.
+        reconciled = manager.reconcileLiveness();
+        await reconciled;
+      });
+      vi.spyOn(console, 'log').mockImplementation(() => {});
+      await manager.ensureStarted();
+      expect(reconciled).not.toBeNull();
+      expect(db.prepare(`SELECT 1 FROM pool_leases WHERE pane_id=?`).get(`${manager.poolId}:grow-6`)).toBeUndefined();
+      expect(tmux.capturePane).not.toHaveBeenCalled();
+      vi.restoreAllMocks();
+    });
+  });
+
   describe('resolveRoute', () => {
     it('reuse: returns the existing lease agent id without launching', async () => {
       const { manager, paneLauncher } = makeManager({ panes: 2 });

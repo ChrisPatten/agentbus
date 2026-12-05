@@ -64,7 +64,7 @@ Routes reach the pool with `adapterId: cc-pool` and `recipientId: agent:<agent_i
 | `claude_bin` | required | Full path to the `claude` program. |
 | `panes` | `2` | How many panes the pool has. Each pane's tmux window is created the first time it's needed. |
 | `growth` | `fixed` | `fixed` keeps exactly `panes` panes. `dynamic` adds panes when all are busy, up to `max_panes`. |
-| `max_panes` | same as `panes` | The upper limit for a `dynamic` pool. |
+| `max_panes` | same as `panes` | The upper limit for a `dynamic` pool. If you lower it, the extra idle panes are closed when bus-core next starts; busy ones close once they go idle. |
 | `working_dir` | the folder you start the bus from | The folder every pane runs in. |
 | `model` | Claude Code's default | The model for new sessions. See [Choosing models](/features/models). The bus warns at startup if this isn't set. |
 | `system_prompt` | none | Extra instructions **appended** to Claude Code's own prompt. Panes rely on the folder's `CLAUDE.md` first. |
