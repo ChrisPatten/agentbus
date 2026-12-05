@@ -28,25 +28,62 @@
 import { readFileSync, writeFileSync, mkdirSync, unlinkSync, existsSync } from 'node:fs';
 import { join, resolve, dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
-// Same idiom already used in src/db/schema.ts for a module-relative path.
-const __dirname = dirname(fileURLToPath(import.meta.url));
+/** The command line a pane's `claude` uses to start its agentbus MCP server. */
+export interface AdapterCommand {
+  command: string;
+  args: string[];
+}
 
 /**
- * Absolute path to the full interactive adapter (`src/adapters/cc.ts`),
- * resolved relative to *this module's own location* — deliberately NOT
- * `workingDir` or `process.cwd()`, either of which points somewhere else
- * depending on which pane/process calls this. Targets `cc.js`, not `cc.ts`:
- * under this project's `"module": "NodeNext"` tsconfig, `tsx` resolves a
- * `.js` specifier to the co-located `.ts` source file, so `cc.js` is correct
- * even though only `cc.ts` exists on disk — this mirrors the identical
- * pattern in `src/adapters/cc-headless.ts`'s `buildMcpConfig()`, which
- * targets `src/adapters/cc.js` the same way (just resolved from
- * `process.cwd()` there, since that module only ever runs from the repo
- * root — this one can't assume that).
+ * How a pane starts its agentbus MCP server (`src/adapters/cc.ts`): ONE node
+ * process per pane.
+ *
+ * This used to be `npx tsx <cc.js>`, which leaves three resident processes
+ * per pane — `npm exec`, the `tsx` CLI wrapper and the node process actually
+ * running cc.ts (about 170 MB together, measured with `footprint`) — and,
+ * because the pane's cwd is the project and not this repo, `npx` fetched its
+ * own `tsx` into the npx cache instead of using this repo's.
+ *
+ * The adapter path is resolved relative to *this module's own location* —
+ * deliberately NOT `workingDir` or `process.cwd()`, either of which points
+ * somewhere else depending on which pane/process calls this — and the form
+ * follows how bus-core itself is running, so the pane's adapter is always
+ * the same code as the bus that launched it:
+ *
+ * - **From source** (this module is `src/pool/mcp-config.ts`, run by tsx —
+ *   bus-core's normal pm2 setup): `node --import <tsx loader> src/adapters/cc.ts`.
+ *   It runs the `.ts` source directly, so there is no build to go stale.
+ *   The loader is this repo's own `tsx` (`tsx/dist/loader.mjs`, the package's
+ *   "." export, what `node --import tsx` loads), resolved to an absolute
+ *   `file://` URL so it works from any pane cwd.
+ * - **From a build** (this module is `dist/pool/mcp-config.js`, `npm start`):
+ *   `node dist/adapters/cc.js`. That file was emitted by the same `tsc` run
+ *   as the bus-core code calling this, so it is exactly as fresh; no loader.
+ *
+ * `command` is the absolute path of the node binary running bus-core
+ * (`process.execPath`), so a pane doesn't depend on its PATH. If that binary
+ * no longer exists when the config is written (e.g. Homebrew upgraded node
+ * under a long-running bus-core and removed the old versioned Cellar path),
+ * it falls back to `node` on the pane's PATH rather than writing a command
+ * that can't start.
+ *
+ * `moduleUrl` and `execPath` exist for tests; callers pass nothing.
  */
-const CC_ADAPTER_PATH = resolve(__dirname, '../adapters/cc.js');
+export function resolveAdapterCommand(
+  moduleUrl: string = import.meta.url,
+  execPath: string = process.execPath,
+): AdapterCommand {
+  const moduleDir = dirname(fileURLToPath(moduleUrl));
+  const command = existsSync(execPath) ? execPath : 'node';
+  if (moduleUrl.endsWith('.ts')) {
+    const tsxLoader = pathToFileURL(createRequire(moduleUrl).resolve('tsx')).href;
+    return { command, args: ['--import', tsxLoader, resolve(moduleDir, '../adapters/cc.ts')] };
+  }
+  return { command, args: [resolve(moduleDir, '../adapters/cc.js')] };
+}
 
 export interface PaneMcpConfigOptions {
   /** The pane's own bare agent id, e.g. "peggy-pool-2" (NOT prefixed with "agent:"). */
@@ -77,8 +114,7 @@ export function writePaneMcpConfig(opts: PaneMcpConfigOptions): string {
   // prevent), this pane's own identity wins.
   mcpServers['agentbus'] = {
     type: 'stdio',
-    command: 'npx',
-    args: ['tsx', CC_ADAPTER_PATH],
+    ...resolveAdapterCommand(),
     env: {
       AGENTBUS_CONFIG: opts.agentbusConfigPath,
       AGENTBUS_AGENT_ID: opts.paneAgentId,
