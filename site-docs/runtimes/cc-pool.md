@@ -13,6 +13,7 @@ The pool is a number of **panes**: tmux windows, each able to run one Claude Cod
 3. **When every pane is busy**, the bus takes the pane that's been idle longest, if it's been idle for at least `lease.idle_evict_ms` (30 minutes by default). That conversation gives up its pane right away (it's journaled in the background from its saved transcript), and resumes its session in a pane later.
 4. **If no pane can be freed**, the message waits ("parks"). Parked messages are retried every minute. A message that's still waiting after `lease.park_timeout_ms` (5 minutes by default) gives up: it moves to the bus's dead-letter list, and the bus posts a notice on its `system` channel. Route `channel: system` to an agent if you want to hear about these.
 5. **Long-idle conversations** give up their pane after `lease.hard_idle_ms` (6 hours by default) without activity, even when nobody else needs it.
+6. **Above a soft cap**, if you set `lease.soft_cap_panes`, conversations give up their pane sooner. When more than that many panes are in use, any conversation that isn't among the most recently active `soft_cap_panes` gives up its pane after `lease.over_cap_idle_ms` (15 minutes by default) of quiet. Conversations with `keep_warm` and panes in the middle of a turn keep theirs.
 
 Each pane gets its own connection to the bus, so a reply always goes back to the conversation that pane is leased to.
 
@@ -64,7 +65,7 @@ Routes reach the pool with `adapterId: cc-pool` and `recipientId: agent:<agent_i
 | `claude_bin` | required | Full path to the `claude` program. |
 | `panes` | `2` | How many panes the pool has. Each pane's tmux window is created the first time it's needed. |
 | `growth` | `fixed` | `fixed` keeps exactly `panes` panes. `dynamic` adds panes when all are busy, up to `max_panes`. |
-| `max_panes` | same as `panes` | The upper limit for a `dynamic` pool. |
+| `max_panes` | same as `panes` | The upper limit for a `dynamic` pool. If you lower it, the extra idle panes are closed when bus-core next starts; busy ones close once they go idle. |
 | `working_dir` | the folder you start the bus from | The folder every pane runs in. |
 | `model` | Claude Code's default | The model for new sessions. See [Choosing models](/features/models). The bus warns at startup if this isn't set. |
 | `system_prompt` | none | Extra instructions **appended** to Claude Code's own prompt. Panes rely on the folder's `CLAUDE.md` first. |
@@ -74,6 +75,8 @@ Routes reach the pool with `adapterId: cc-pool` and `recipientId: agent:<agent_i
 | `lease.idle_evict_ms` | `1800000` (30 min) | How long a conversation must be idle before another conversation can take its pane. |
 | `lease.hard_idle_ms` | `21600000` (6 h) | How long a conversation can be idle before its pane is released anyway. |
 | `lease.park_timeout_ms` | `300000` (5 min) | How long a message waits for a pane before giving up. |
+| `lease.soft_cap_panes` | none (off) | Past this many panes in use, the least recently active conversations give up their pane after `lease.over_cap_idle_ms`. At most `max_panes` (or `panes` for a fixed pool). |
+| `lease.over_cap_idle_ms` | `900000` (15 min) | How long a conversation past the soft cap can be idle before its pane is released. |
 | `watchdog.alert_contact` | none | Who to tell when a pane is stuck. See [When a pane gets stuck](#when-a-pane-gets-stuck). |
 | `watchdog.alert_channel` | none | The channel that alert is sent on. |
 | `on_evict` | `clear` | What happens to a released pane: `clear` sends `/clear` to the session; `kill` closes the window. Either way, when the pane is next given to a conversation, the bus starts a fresh Claude session in it for that conversation. |

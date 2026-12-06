@@ -363,6 +363,48 @@ describe('getCcPoolInstances', () => {
     });
     expect(() => getCcPoolInstances(config)).toThrow(/max_panes/);
   });
+
+  describe('lease.soft_cap_panes / over_cap_idle_ms', () => {
+    const pool = (extra: Record<string, unknown>) => ({
+      bus: { db_path: ':memory:' },
+      adapters: {
+        'cc-pool': {
+          agent_id: 'peggy', tmux_session: 'peggy-pool', claude_bin: '/usr/local/bin/claude',
+          panes: 3, growth: 'dynamic', max_panes: 10, ...extra,
+        },
+      },
+      memory: {},
+    });
+
+    it('is off by default: both keys unset after parsing', () => {
+      const [inst] = getCcPoolInstances(AppConfigSchema.parse(pool({})));
+      expect(inst!.lease.soft_cap_panes).toBeUndefined();
+      expect(inst!.lease.over_cap_idle_ms).toBeUndefined();
+    });
+
+    it('accepts a soft cap up to the pool capacity (max_panes for dynamic, panes for fixed)', () => {
+      const [inst] = getCcPoolInstances(AppConfigSchema.parse(pool({ lease: { soft_cap_panes: 5, over_cap_idle_ms: 900_000 } })));
+      expect(inst!.lease).toMatchObject({ soft_cap_panes: 5, over_cap_idle_ms: 900_000 });
+      expect(() => getCcPoolInstances(AppConfigSchema.parse(pool({ lease: { soft_cap_panes: 10 } })))).not.toThrow();
+      expect(() =>
+        getCcPoolInstances(AppConfigSchema.parse(pool({ growth: 'fixed', max_panes: undefined, lease: { soft_cap_panes: 3 } }))),
+      ).not.toThrow();
+    });
+
+    it('rejects a soft cap above capacity', () => {
+      expect(() => getCcPoolInstances(AppConfigSchema.parse(pool({ lease: { soft_cap_panes: 11 } })))).toThrow(/soft_cap_panes \(11\).*capacity \(10/);
+      expect(() =>
+        getCcPoolInstances(AppConfigSchema.parse(pool({ growth: 'fixed', max_panes: undefined, lease: { soft_cap_panes: 4 } }))),
+      ).toThrow(/soft_cap_panes/);
+    });
+
+    it('rejects a soft cap below 1 and a non-positive over_cap_idle_ms', () => {
+      expect(() => AppConfigSchema.parse(pool({ lease: { soft_cap_panes: 0 } }))).toThrow();
+      expect(() => AppConfigSchema.parse(pool({ lease: { soft_cap_panes: 2.5 } }))).toThrow();
+      expect(() => AppConfigSchema.parse(pool({ lease: { over_cap_idle_ms: 0 } }))).toThrow();
+      expect(() => AppConfigSchema.parse(pool({ lease: { over_cap_idle_ms: -5 } }))).toThrow();
+    });
+  });
 });
 
 describe('AppConfigSchema — agents (E17)', () => {

@@ -2,7 +2,13 @@ import { describe, it, expect, afterEach } from 'vitest';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { writePaneMcpConfig, cleanupPaneMcpConfig, type PaneMcpConfigOptions } from './mcp-config.js';
+import { pathToFileURL } from 'node:url';
+import {
+  writePaneMcpConfig,
+  cleanupPaneMcpConfig,
+  resolveAdapterCommand,
+  type PaneMcpConfigOptions,
+} from './mcp-config.js';
 
 // ── Fixtures ──────────────────────────────────────────────────────────────────
 // Real temp directories on disk (no fs mocking) — a fresh root per test, with
@@ -45,10 +51,12 @@ describe('writePaneMcpConfig', () => {
     const written = JSON.parse(readFileSync(outPath, 'utf-8'));
 
     expect(Object.keys(written.mcpServers)).toEqual(['agentbus']);
+    // One node process per pane (no npx/tsx CLI wrappers): this test runs
+    // from source, so it's the running node binary with the tsx loader.
     expect(written.mcpServers.agentbus).toEqual({
       type: 'stdio',
-      command: 'npx',
-      args: ['tsx', expect.stringMatching(/src\/adapters\/cc\.js$/)],
+      command: process.execPath,
+      args: ['--import', expect.stringMatching(/^file:\/\/.*\/tsx\/dist\/loader\.mjs$/), expect.stringMatching(/src\/adapters\/cc\.ts$/)],
       env: {
         AGENTBUS_CONFIG: '/abs/path/to/config.yaml',
         AGENTBUS_AGENT_ID: 'peggy-pool-2',
@@ -113,7 +121,8 @@ describe('writePaneMcpConfig', () => {
     expect(written.mcpServers.agentbus.env.AGENTBUS_AGENT_ID).toBe('peggy-pool-4');
     expect(written.mcpServers.agentbus.env.AGENTBUS_AGENT_ID).not.toBe('peggy');
     expect(written.mcpServers.agentbus.env.AGENTBUS_CONFIG).toBe('/abs/config-4.yaml');
-    expect(written.mcpServers.agentbus.args).toEqual(['tsx', expect.stringMatching(/src\/adapters\/cc\.js$/)]);
+    expect(written.mcpServers.agentbus.command).toBe(process.execPath);
+    expect(written.mcpServers.agentbus.args.at(-1)).toMatch(/src\/adapters\/cc\.ts$/);
   });
 
   it('does not throw and falls back to agentbus-only when the project .mcp.json contains invalid JSON', () => {
@@ -169,5 +178,41 @@ describe('cleanupPaneMcpConfig', () => {
     cleanupPaneMcpConfig(outPath);
 
     expect(existsSync(outPath)).toBe(false);
+  });
+});
+
+// ── resolveAdapterCommand ────────────────────────────────────────────────────
+
+describe('resolveAdapterCommand', () => {
+  const srcModuleUrl = pathToFileURL(join(process.cwd(), 'src/pool/mcp-config.ts')).href;
+  const distModuleUrl = pathToFileURL(join(process.cwd(), 'dist/pool/mcp-config.js')).href;
+
+  it('from source: runs cc.ts in the current node binary with an absolute tsx loader URL', () => {
+    const cmd = resolveAdapterCommand(srcModuleUrl);
+    expect(cmd.command).toBe(process.execPath);
+    expect(cmd.args).toHaveLength(3);
+    expect(cmd.args[0]).toBe('--import');
+    // An absolute file:// URL to this repo's own tsx, so it loads from any pane cwd.
+    expect(cmd.args[1]).toMatch(/^file:\/\/\/.*\/node_modules\/tsx\/dist\/loader\.mjs$/);
+    expect(existsSync(new URL(cmd.args[1]!))).toBe(true);
+    // A real file on disk, resolved from the module, not the cwd.
+    expect(cmd.args[2]).toBe(join(process.cwd(), 'src/adapters/cc.ts'));
+    expect(existsSync(cmd.args[2]!)).toBe(true);
+  });
+
+  it('from a build: runs the co-built dist cc.js in plain node, no loader', () => {
+    const cmd = resolveAdapterCommand(distModuleUrl);
+    expect(cmd).toEqual({ command: process.execPath, args: [join(process.cwd(), 'dist/adapters/cc.js')] });
+  });
+
+  it('falls back to `node` on PATH when the running node binary no longer exists', () => {
+    const cmd = resolveAdapterCommand(srcModuleUrl, '/nonexistent/Cellar/node/0.0.0/bin/node');
+    expect(cmd.command).toBe('node');
+    expect(cmd.args.at(-1)).toMatch(/src\/adapters\/cc\.ts$/);
+  });
+
+  it('never uses npx', () => {
+    expect(resolveAdapterCommand(srcModuleUrl).command).not.toBe('npx');
+    expect(resolveAdapterCommand(distModuleUrl).command).not.toBe('npx');
   });
 });

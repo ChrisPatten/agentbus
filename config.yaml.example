@@ -189,6 +189,8 @@ adapters:
   #     idle_evict_ms: 1800000       # 30m without activity → evictable
   #     hard_idle_ms: 21600000       # 6h → proactively released even if pool is busy
   #     park_timeout_ms: 300000      # a parked message waits this long before erroring back
+  #     soft_cap_panes: 5            # optional: past this many leased panes, release the least-recent ones...
+  #     over_cap_idle_ms: 900000     # ...once idle this long (default 15m); keep_warm and mid-turn panes are kept
   #   on_evict: clear                # clear | kill (what happens to the pane on release)
   #   watchdog:                      # stall watchdog: bus-core alerts you itself when a pane is stuck
   #     alert_contact: contact:me    # both of these are needed for alerts
