@@ -39,7 +39,7 @@ async function stubBus(): Promise<{ url: string; seen: Seen[] }> {
 function runHook(input: unknown, url: string, extraEnv: Record<string, string> = {}): Promise<void> {
   return new Promise((done) => {
     const child = spawn('/bin/bash', [HOOK], {
-      env: { PATH: process.env['PATH'], HOME: '/tmp', AGENTBUS_URL: url, ...extraEnv },
+      env: { PATH: process.env['PATH'], HOME: '/tmp', AGENTBUS_TOOL_STATUS_PICK: '0', AGENTBUS_URL: url, ...extraEnv },
       stdio: ['pipe', 'ignore', 'ignore'],
     });
     child.on('close', () => done());
@@ -75,7 +75,7 @@ describe.skipIf(!hasJq)('agentbus_tool_status_hook.sh phrase mode', { timeout: 6
     const posts = statusPosts(seen);
     expect(posts).toHaveLength(1);
     expect(posts[0]!.path).toBe('/api/v1/adapters/telegram:peggy/tool-status');
-    expect(posts[0]!.body).toMatchObject({ contact_id: 'contact:chris', text: 'Reading a file', placeholder: true });
+    expect(posts[0]!.body).toMatchObject({ contact_id: 'contact:chris', text: 'Looking something over', placeholder: true });
     expect(JSON.stringify(posts[0]!.body)).not.toMatch(/SECRET|Users/);
   });
 
@@ -118,7 +118,7 @@ describe.skipIf(!hasJq)('agentbus_tool_status_hook.sh phrase mode', { timeout: 6
     await startTurn(url, session);
     await post(url, session, 'Read', { file_path: '/a' });
     await settle(seen, 5);
-    expect(statusPosts(seen).map((p) => p.body['text'])).toEqual(['Comparing the quotes', 'Drafting the reply', 'Reading a file']);
+    expect(statusPosts(seen).map((p) => p.body['text'])).toEqual(['Comparing the quotes', 'Drafting the reply', 'Looking something over']);
   });
 
   it('ignores invalid status text and does not make it sticky', async () => {
@@ -128,7 +128,7 @@ describe.skipIf(!hasJq)('agentbus_tool_status_hook.sh phrase mode', { timeout: 6
     await post(url, session, 'mcp__agentbus__status', { text: 'this is far too many words for a status' });
     await post(url, session, 'Read', {});
     await settle(seen, 2);
-    expect(statusPosts(seen).map((p) => p.body['text'])).toEqual(['Reading a file']);
+    expect(statusPosts(seen).map((p) => p.body['text'])).toEqual(['Looking something over']);
   });
 
   it('stays silent after delivery and for email channels', async () => {

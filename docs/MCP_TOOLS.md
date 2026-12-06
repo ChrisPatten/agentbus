@@ -42,8 +42,10 @@ Errors come back as `{ "content": [{ "type": "text", "text": "Error: ..." }], "i
 
 Fetches the original message, swaps sender and recipient, and posts the reply on the same channel and topic.
 
-Input: `{ "message_id": "<bus id from [id:...]>", "body": "...", "choices": ["A", "B"], "glance": "..." }` (`choices` optional, see [Choice buttons](#choice-buttons); `glance` optional, see [Glance](#glance))
+Input: `{ "message_id": "<bus id from [id:...]>", "body": "...", "choices": ["A", "B"], "glance": "...", "reply_all": false }` (`choices` optional, see [Choice buttons](#choice-buttons); `glance` optional, see [Glance](#glance); `reply_all` optional, email only)
 Output: `{ "success": true, "outbound_message_id": "<uuid>" }`
+
+On email the reply goes to that message's author with its other To/Cc recipients on Cc (reply-all, never the agent's own address); `reply_all: false` sends it to the author only (stored as `metadata.email_reply_all: false`). When the original carries the bus-set `reply_recipient` (a guest's email, E21), the reply is addressed to that `contact:` instead of the original sender. See [EMAIL_ADAPTER.md](EMAIL_ADAPTER.md#guests-and-reply-all-e21).
 
 The reply carries `metadata.origin` (see [Origin metadata](#origin-metadata)).
 
@@ -192,7 +194,7 @@ A button's `run.body` is the message you receive (as if the followed contact sen
 
 ### `send_email`
 
-Starts a new email thread, as opposed to `reply`, which threads into a received message. Sends on the first configured email channel. `to` defaults to the first allowlisted address in `contacts[*].platforms.email.address`; any other `to` must also be on that allowlist or nothing is sent. `body` is Markdown and renders as HTML. See [EMAIL_ADAPTER.md](EMAIL_ADAPTER.md#agent-initiated-email-send_email-tool).
+Starts a new email thread, as opposed to `reply`, which threads into a received message. Sends on the first configured email channel. `to` defaults to the first allowlisted address in `contacts[*].platforms.email.address`; any other `to` must also be on that allowlist or nothing is sent. Optional `cc` (a list) copies further addresses on the same email; each must be on the allowlist. `body` is Markdown and renders as HTML. See [EMAIL_ADAPTER.md](EMAIL_ADAPTER.md#agent-initiated-email-send_email-tool).
 
 Input: `{ "body": "...", "to"?: "chris@example.com", "subject"?: "Weekly status" }`
 Output: `{ "success": true, "message_id": "<uuid>", "to": "chris@example.com" }`

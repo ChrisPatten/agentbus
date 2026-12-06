@@ -135,6 +135,37 @@ describe('send_email tool', () => {
     await client.close();
   });
 
+  it('passes allowlisted cc addresses through metadata.email_cc', async () => {
+    fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ ok: true, id: 'm-cc' }) });
+
+    const client = await makeClient();
+    const result = await client.callTool({
+      name: 'send_email',
+      arguments: { body: 'hi', cc: ['chris@work.com'] },
+    });
+
+    expect(result.isError).toBeFalsy();
+    const sent = JSON.parse((fetchMock.mock.calls[0]! as [string, { body: string }])[1].body) as {
+      metadata: { email_cc?: string[] };
+    };
+    expect(sent.metadata.email_cc).toEqual(['chris@work.com']);
+
+    await client.close();
+  });
+
+  it('refuses a cc address that is not allowlisted', async () => {
+    const client = await makeClient();
+    const result = await client.callTool({
+      name: 'send_email',
+      arguments: { body: 'hi', cc: ['stranger@example.com'] },
+    });
+
+    expect(result.isError).toBeTruthy();
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    await client.close();
+  });
+
   it('passes an explicit subject through metadata.email_subject', async () => {
     fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ ok: true, id: 'm-sub' }) });
 

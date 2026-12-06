@@ -288,14 +288,29 @@ export function registerEmailTool(
           .string()
           .optional()
           .describe('Subject line. Defaults to "Message from your assistant".'),
+        cc: z
+          .array(z.string())
+          .optional()
+          .describe('Addresses to copy on the same email. Each must be on the same allowlist as `to`.'),
       },
     },
-    async ({ body, to, subject }) => {
+    async ({ body, to, subject, cc }) => {
       const address = (to ?? defaultTo).trim();
       const contactId = emailCfg.addressToContact[address.toLowerCase()];
       if (!contactId) {
         return toolError(
           `Refusing to send: "${address}" is not on the email allowlist. ` +
+            `Allowed addresses: ${emailCfg.allowlist.join(', ')}`,
+        );
+      }
+
+      const ccList = [...new Set((cc ?? []).map((a) => a.trim()))].filter(
+        (a) => a.toLowerCase() !== address.toLowerCase(),
+      );
+      const refused = ccList.find((a) => !emailCfg.addressToContact[a.toLowerCase()]);
+      if (refused !== undefined) {
+        return toolError(
+          `Refusing to send: cc "${refused}" is not on the email allowlist. ` +
             `Allowed addresses: ${emailCfg.allowlist.join(', ')}`,
         );
       }
@@ -307,6 +322,7 @@ export function registerEmailTool(
       const trimmedSubject = subject?.trim();
       const metadata: Record<string, unknown> = { email_to: address };
       if (trimmedSubject) metadata['email_subject'] = trimmedSubject;
+      if (ccList.length > 0) metadata['email_cc'] = ccList;
       metadata['origin'] = originFromEnv(agentId); // E69
       const envelope = {
         channel: emailCfg.channel,

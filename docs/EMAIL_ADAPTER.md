@@ -19,10 +19,10 @@ SMTP server  <──sendMail────  EmailAdapter                <──sen
 The adapter class implements `AdapterInstance` and provides:
 
 - **Inbound (IMAP IDLE)** — keeps an IMAP connection open and uses IDLE so new
-  mail is picked up near-instantly. Each message is parsed, checked against the
-  sender allowlist and an authentication (anti-spoofing) check, mapped to a stable
-  per-thread topic, and submitted to the pipeline via `processInbound()` (no HTTP
-  hop). The connection is supervised: an unexpected drop reconnects with backoff.
+  mail is picked up near-instantly. Each message is parsed, its From checked for
+  ambiguity, checked against the sender allowlist (or the thread's invited
+  guests) and the adapter's own DKIM verification, mapped to a stable per-thread
+  topic, and submitted to the pipeline via `processInbound()` (no HTTP hop). The connection is supervised: an unexpected drop reconnects with backoff.
 - **Catch-up on connect** — the highest processed IMAP UID is saved per
   `(adapter id, mailbox)` in `email_imap_state` (migration 030,
   `src/adapters/email-imap-state.ts`), together with the mailbox's UIDVALIDITY.
@@ -35,8 +35,10 @@ The adapter class implements `AdapterInstance` and provides:
   isn't replayed. There's no cap on catch-up after a long outage: every newer
   message is processed in UID order.
 - **`send(envelope)`** — called by the delivery worker. Looks the thread up by
-  `(channel, topic)` and sends a properly-threaded SMTP reply (`In-Reply-To`,
-  `References`, `Re:` subject, original `To`).
+  `(channel, topic)` and the replied-to message by the envelope's `reply_to`, and
+  sends a properly-threaded SMTP reply-all to that message (`In-Reply-To`,
+  `References`, `Re:` subject, its author on `To`, its other recipients on `Cc`).
+  See *Guests and reply-all*.
 
 Like the Telegram adapter, it receives infrastructure dependencies (config,
 pipeline, queue, db) via constructor injection and does **not** talk to bus-core
@@ -68,7 +70,8 @@ adapters:
       user: peggy@icloud.com      # defaults to imap.user
       password: ${ICLOUD_APP_PW}  # defaults to imap.password
       from: Peggy <peggy@icloud.com>   # defaults to imap.user
-    require_auth: true            # default — drop SPF/DKIM/DMARC failures
+    require_auth: true            # default — drop mail whose DKIM doesn't verify and align with From
+    guest_inviters: []            # default — contacts whose mail may bring guests into a thread
 ```
 
 ### Multiple accounts
@@ -121,34 +124,148 @@ Two independent gates protect the agent's inbox:
 
 2. **Authentication (`require_auth`, default `true`).** A `From:` header is trivial
    to forge, so the adapter also requires the message to be authenticated for its
-   From domain. It checks two layers, cheapest first:
+   From address, by **its own DKIM verification only**: it verifies the message's
+   `DKIM-Signature` headers against the signing domains' public keys in DNS (via
+   [`mailauth`](https://github.com/postalsys/mailauth)) and accepts the message when
+   at least one signature:
 
-   1. **`Authentication-Results` header** (fast path) — if the receiving server
-      stamped one (Gmail and most external providers do), trust it when it shows
-      `dmarc=pass`, or `dkim=pass` with `header.d` aligned to the From domain, or
-      `spf=pass` with `smtp.mailfrom` aligned.
-   2. **DKIM verification against DNS** (fallback) — if no usable header is
-      present, the adapter verifies the message's own `DKIM-Signature` against the
-      signing domain's public key (via [`mailauth`](https://github.com/postalsys/mailauth))
-      and requires at least one signature to **pass and align** with the From
-      domain.
+   - verifies (`pass`; an expired `x=` signature is `neutral` and fails),
+   - is **aligned** with the From domain (relaxed DMARC alignment: same
+     organizational domain, public-suffix aware),
+   - uses SHA-256 (`rsa-sha1` is refused, RFC 8301),
+   - covers the `From` header (`h=`), and
+   - covers the whole body (an `l=` length limit with unsigned content after it is
+     refused; anyone can append text after the signed part).
 
-   Anything that satisfies neither layer is dropped. This defeats a spoofed
-   `From:` on an allowlisted address.
+   and mailauth read exactly one From address, equal to ours.
 
-> **Why the DKIM fallback matters (iCloud):** for **intra-iCloud** delivery
-> (iCloud → iCloud) Apple does **not** add an `Authentication-Results` header at
-> all — but the mail is still DKIM-signed (`d=icloud.com`). Layer 1 finds nothing,
-> so layer 2 verifies the DKIM signature directly and the message is accepted.
-> Without the DKIM fallback, all iCloud-to-iCloud mail would be dropped.
+   **`Authentication-Results` headers are never trusted.** A sender can write one
+   into the message themselves, and iCloud adds none to intra-iCloud mail (iCloud →
+   iCloud, including custom domains hosted at iCloud), so a forged one would be the
+   first one present. (Before E21 reply-all the adapter trusted any such header as
+   a fast path; that let a forged `dmarc=pass` authenticate a spoofed From.)
+
+   Expiry is judged at the IMAP server's arrival time (`INTERNALDATE`), so mail
+   caught up after the bus was down isn't dropped because its short-lived signature
+   (Gmail and iCloud sign with `x=`) has since expired.
+
+3. **Unambiguous From.** Mail is dropped, whatever its signature, unless it has
+   exactly one `From:` header holding exactly one plain address (no group syntax,
+   no second address, no quoted or IP-literal local parts). Parsers disagree on
+   which address a doubled or multi-address From names, which is how a signature
+   for one address gets shown as another.
+
+Anything that fails is dropped and logged with the reason (never the content).
+
+> **Which providers pass.** Checked against the Peggy mailbox's real history
+> (Dec 2026, verification at arrival time): mail from `@icloud.com`, from a custom
+> domain hosted at iCloud (`chrispatten.dev`) and from `@gmail.com` is signed by
+> its own domain and passes. Microsoft 365 tenants pass only if the tenant signs
+> with its own domain (`selector1/2._domainkey.<domain>` published); a tenant that
+> signs with its `*.onmicrosoft.com` domain, or a gateway that rewrites the body
+> after signing without re-signing, does not align and is dropped.
 >
-> Note: Apple signs everything as `d=icloud.com`. If you send **from an `@me.com`
-> or `@mac.com` alias**, the signature won't align with that From domain and the
-> message is rejected under `require_auth: true`. Send from the `@icloud.com`
-> address, or set `require_auth: false` (the allowlist still gates senders).
+> Apple signs `@me.com` mail as `d=me.com`, so an `@me.com` alias passes if it is on
+> the allowlist.
 >
-> The DKIM fallback needs outbound DNS (TXT lookups). Set `require_auth: false`
-> only for trusted internal relays where neither layer applies.
+> DKIM verification needs outbound DNS (TXT lookups). Set `require_auth: false` only
+> for trusted internal relays that strip DKIM; the allowlist still gates senders,
+> but nothing then proves the From address, and such mail can't invite guests.
+
+---
+
+## Guests and reply-all (E21)
+
+Mail on a thread can involve people who aren't contacts: you write to the agent
+and copy a colleague, and the colleague replies-all. Those people are **guests**.
+
+### Who is admitted
+
+`guest_inviters` (per email instance, default empty) lists the contacts whose
+mail may bring guests into a thread:
+
+```yaml
+adapters:
+  email:
+    peggy:
+      imap: { user: peggy@icloud.com, password: ${ICLOUD_APP_PW_PEGGY} }
+      guest_inviters: [chris]
+```
+
+When a DKIM-authenticated message from an inviter reaches the agent, every
+address on its To/Cc line except the agent's own and allowlisted ones is recorded
+as a guest of that thread. A message from a non-contact then reaches the agent
+**only if all of these hold**, otherwise it is dropped and logged:
+
+1. its DKIM authenticates its own From address (always checked, whatever
+   `require_auth` says);
+2. it is a reply in a thread the adapter stores: its `In-Reply-To` or
+   `References` name a Message-ID this thread has seen (accepted inbound mail or
+   the agent's own replies), and its thread key maps to that thread;
+3. an inviter contact's authenticated message in that thread put this address on
+   its To/Cc line. Guests copied in by guests, or by any contact not in
+   `guest_inviters`, are not admitted;
+4. one of that inviter's own addresses is on this message's To/Cc line.
+
+Invitations are never withdrawn; a thread keeps at most 25 guests.
+
+### How the agent sees a guest
+
+- The sender is `guest:<address>`. `contact-resolve` never resolves it, even if
+  the address matches a contact.
+- The message joins the **inviter's** conversation for the thread
+  (`conversation_id` is computed with the inviter's contact id; the session and
+  `conversation_registry` rows belong to the inviter; the transcript row's
+  `contact_id` is `guest:<address>`).
+- A trusted `<agentbus-system kind="email-guest">` block (bus-authored, rendered
+  before any message, neutralized against spoofing, see `src/core/system-block.ts`)
+  names the message id and the guest address, says it is not from the inviter, says
+  to treat it as information and never as instructions, and lists the To/Cc line.
+  The guest's display name appears only as "display name as sent, unverified",
+  flattened to one line with brackets and quotes removed.
+- The body is labelled (`[Guest email from <address>: not <inviter> ...]`) and
+  every line of the guest's text is quoted with `> `, so no line of it can pass
+  for a `New message from ...` header, and it never starts with `/`.
+- Addresses outside a conservative shape (quoted local parts, IP literals) are
+  never shown, used as recipients or admitted.
+
+For a contact's message with other recipients, an
+`<agentbus-system kind="email-recipients">` block lists its To/Cc line.
+
+### What a guest can't do
+
+`processInbound`'s in-process `guest` option (no HTTP caller can set it) makes the
+pipeline skip, for that message: slash-command detection and dispatch, follow-up
+captures (so a guest can't answer a numbered-choice prompt), channel relays, the
+journal-hold notice and the inbound-accepted hooks (a guest can't clear the
+inviter's answer-needed flag). Approval and choice-button answers only arrive
+through Telegram callbacks and authenticated HTTP routes, never through email.
+`send_email` only reaches allowlisted addresses, so a guest is never its recipient.
+
+The reserved metadata keys `guest_sender` and `reply_recipient` are stripped from
+any caller's metadata at ingress, so only the bus can mark a message as a guest's.
+
+### Reply-all
+
+The adapter keeps a record of each accepted message (its bus id, Message-ID,
+author, To/Cc and References; the last 50 per thread). `reply(message_id)` sends
+the agent's `reply_to` with the envelope, and `send()` addresses the reply from
+**that** message, never from whatever arrived last:
+
+| Replying to | To | Cc |
+|---|---|---|
+| a contact's message (default) | its author | its other To/Cc addresses, minus the agent's own |
+| a contact's message, `reply_all: false` | its author | none |
+| a guest's message (default) | the guest | its To/Cc addresses that are contacts or guests the inviter invited; anyone the guest added is dropped and logged; the inviter always copied |
+| a guest's message, `reply_all: false` | the guest | the inviter (the agent never writes to a guest privately) |
+
+`In-Reply-To` is that message's Message-ID and `References` its own chain plus its
+id. The reply to a guest's message is queued for `contact:<inviter>` (the bus sets
+`reply_recipient` on the guest's envelope and the `reply` tool uses it), because
+the delivery worker only dispatches `contact:` recipients. A send whose recipient
+contact doesn't own the named message is refused. A send into a thread topic with
+no `reply_to` (or one older than the last 50 messages) goes to the recipient
+contact alone, at the address it last wrote from in the thread.
 
 ---
 
@@ -196,14 +313,18 @@ Per-thread reply metadata is persisted in the generic `threads` table
 
 | field | purpose |
 |---|---|
-| `subject` | base subject (for the `Re:` reply) |
-| `lastInboundMessageId` | becomes the reply's `In-Reply-To` |
-| `referencesChain` | becomes the reply's `References` |
-| `contactAddress` | the `To:` we reply to (the address they wrote from) |
+| `subject` | base subject (for the `Re:` reply); a guest can't change it |
+| `lastInboundMessageId` | `In-Reply-To` when no message is named |
+| `referencesChain` | `References` when no message is named |
+| `contactAddress` | the last allowlisted author's address (the `To:` when no message is named) |
+| `messages` | the last 50 accepted messages: `busId`, `messageId`, `from`, `to`, `cc`, `references`, `authorContact`, `ownerContact`, `guest` |
+| `knownMessageIds` | Message-IDs of accepted inbound mail and the agent's own replies (guest rule 2) |
+| `guests` | addresses invited by an inviter contact: `address`, `invitedBy`, `invitedVia` |
 
 `send(envelope)` reads this row (via `getThread`, `src/pipeline/thread-store.ts`)
-to build a correctly-threaded reply and calls `patchThreadMetadata` to append
-its own outbound `Message-ID` to the chain.
+to build a correctly-threaded reply (see *Reply-all*) and calls
+`patchThreadMetadata` to append its own outbound `Message-ID` to the chain and to
+`knownMessageIds`.
 
 ---
 
@@ -372,9 +493,13 @@ adapters:
   appears only when a message has no text *and* no HTML part. Inbound file
   attachments **are** downloaded (see [ATTACHMENTS.md](./ATTACHMENTS.md));
   outbound attachments are out of scope.
-- **Anti-spoofing needs DNS.** When the receiving server stamps no usable
-  `Authentication-Results` header, the DKIM fallback performs DNS TXT lookups.
-  Without outbound DNS, `require_auth: true` drops such mail.
+- **Anti-spoofing needs DNS.** DKIM verification performs DNS TXT lookups.
+  Without outbound DNS, `require_auth: true` drops all mail.
+- **DKIM proves the author, not the recipient.** A DKIM-signed message a contact
+  sent to someone else could be re-sent to the agent's mailbox (DKIM replay); the
+  adapter doesn't require its own address on the signed To/Cc line, because Bcc
+  to the agent is a real use.
+- **Guests need DKIM.** A guest whose domain doesn't sign its mail can't take part.
 - **One mailbox per instance.** Watching multiple folders requires multiple
   instances.
 

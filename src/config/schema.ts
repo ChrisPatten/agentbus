@@ -162,12 +162,20 @@ const EmailAdapterSchema = z.object({
     })
     .prefault({}),
   /**
-   * When true (default), inbound mail must pass an Authentication-Results
-   * (SPF/DKIM/DMARC) check for its From domain, defeating a spoofed From on an
-   * allowlisted address. Disable only for trusted relays that don't stamp the
-   * header.
+   * When true (default), mail from an allowlisted address must pass the
+   * adapter's own DKIM verification, aligned with its From domain, defeating a
+   * spoofed From. `Authentication-Results` headers are never trusted (a sender
+   * can write one). Disable only for trusted relays that strip DKIM. Guests are
+   * always DKIM-checked, whatever this says.
    */
   require_auth: z.boolean().default(true),
+  /**
+   * Contact ids whose DKIM-authenticated mail may bring guests into a thread
+   * (E21 reply-all): non-contact addresses on such a message's To/Cc line may
+   * then reply in that thread and reach the agent, framed as untrusted guests.
+   * Empty (default): no guests are ever admitted.
+   */
+  guest_inviters: z.array(z.string()).default([]),
   plugin: z.string().optional(),
 });
 

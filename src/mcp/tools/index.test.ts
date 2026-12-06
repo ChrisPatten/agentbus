@@ -221,3 +221,49 @@ describe('reply tool — choices (E74)', () => {
     await client.close();
   });
 });
+
+describe('reply tool — email reply-all and guests (E21)', () => {
+  let fetchMock: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    fetchMock = vi.fn();
+    global.fetch = fetchMock as unknown as typeof fetch;
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  function original(metadata: Record<string, unknown>, sender = 'contact:chris') {
+    return { ...makeOriginalEnvelope(metadata), channel: 'email:peggy', topic: 'thread:abc', sender, recipient: 'agent:peggy-pool-1' };
+  }
+  async function sent(message: Record<string, unknown>, args: Record<string, unknown> = {}) {
+    fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ ok: true, message }) });
+    fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ ok: true, id: 'r1' }) });
+    const client = await makeClient();
+    const result = await client.callTool({ name: 'reply', arguments: { message_id: 'orig-msg-1', body: 'Noted.', ...args } });
+    await client.close();
+    expect(result.isError).toBeFalsy();
+    return JSON.parse((fetchMock.mock.calls.at(-1)! as [string, { body: string }])[1].body) as {
+      recipient: string;
+      reply_to: string;
+      metadata: Record<string, unknown>;
+    };
+  }
+
+  it("addresses a guest's message to the bus-set reply_recipient contact", async () => {
+    const body = await sent(original({ reply_recipient: 'contact:chris', guest_sender: 'bob@other.com' }, 'guest:bob@other.com'));
+    expect(body.recipient).toBe('contact:chris');
+    expect(body.reply_to).toBe('orig-msg-1');
+  });
+
+  it('falls back to the sender when reply_recipient is absent or not a contact', async () => {
+    expect((await sent(original({}))).recipient).toBe('contact:chris');
+    expect((await sent(original({ reply_recipient: 'agent:x' }, 'contact:kate'))).recipient).toBe('contact:kate');
+  });
+
+  it('reply_all=false sets email_reply_all=false; the default sets nothing', async () => {
+    expect((await sent(original({}), { reply_all: false })).metadata['email_reply_all']).toBe(false);
+    expect((await sent(original({}))).metadata).not.toHaveProperty('email_reply_all');
+  });
+});

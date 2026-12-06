@@ -1946,7 +1946,7 @@ describe('TelegramAdapter draft-message lifecycle (E29)', () => {
     expect(draft?.placeholder).toBe(true);
     expect(callsTo(telegramFetch.fn, 'sendMessage')).toHaveLength(1);
     const [, init] = callsTo(telegramFetch.fn, 'sendMessage')[0] as [string, { body: string }];
-    expect((JSON.parse(init.body) as { text: string }).text).toBe('One moment');
+    expect((JSON.parse(init.body) as { text: string }).text).toBe('_One moment_');
   });
 
   it('the first real tool-call line replaces the placeholder rather than appending to it', async () => {
@@ -1967,17 +1967,17 @@ describe('TelegramAdapter draft-message lifecycle (E29)', () => {
   });
 
   it('transient (E79 phrase) lines each replace the previous one, and an identical repeat causes no edit', async () => {
-    adapter.reportToolCall('chris', 'Reading a file', undefined, undefined, true);
+    adapter.reportToolCall('chris', 'Looking something over', undefined, undefined, true);
     const draft = getDraftState(adapter, 12345);
     await draft?.creating;
 
-    adapter.reportToolCall('chris', 'Searching the files', undefined, undefined, true);
+    adapter.reportToolCall('chris', 'Looking through the files', undefined, undefined, true);
     await vi.advanceTimersByTimeAsync(1000);
     expect(callsTo(telegramFetch.fn, 'editMessageText')).toHaveLength(1);
     const [, init] = callsTo(telegramFetch.fn, 'editMessageText')[0] as [string, { body: string }];
-    expect((JSON.parse(init.body) as { text: string }).text).toBe('Searching the files');
+    expect((JSON.parse(init.body) as { text: string }).text).toBe('_Looking through the files_');
 
-    adapter.reportToolCall('chris', 'Searching the files', undefined, undefined, true);
+    adapter.reportToolCall('chris', 'Looking through the files', undefined, undefined, true);
     await vi.advanceTimersByTimeAsync(2000);
     expect(callsTo(telegramFetch.fn, 'editMessageText')).toHaveLength(1);
   });

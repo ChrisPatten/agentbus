@@ -42,6 +42,12 @@ export function createContactResolve(config: AppConfig): PipelineStage {
   return async (ctx) => {
     const e = ctx.envelope;
 
+    // A guest (E21 reply-all) is never a contact, whatever its address.
+    if (ctx.guest) {
+      ctx.contact = null;
+      return ctx;
+    }
+
     // Already canonical agent: prefix — pass through
     if (e.sender.startsWith('agent:')) {
       return ctx;

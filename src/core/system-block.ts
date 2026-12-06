@@ -62,7 +62,22 @@ export const CONTEXT_ONLY_KEY = 'context_only';
  */
 export const PENDING_CONTEXT_KEY = 'pending_context';
 
-const RESERVED_KEYS = [SYSTEM_BLOCKS_KEY, SYSTEM_ONLY_KEY, JOURNAL_RUN_KEY, CONTEXT_ONLY_KEY, PENDING_CONTEXT_KEY] as const;
+/**
+ * E21 reply-all — envelope metadata key naming the guest address that wrote an
+ * inbound message (a non-contact admitted into an email thread). Reserved:
+ * stripped at ingress, so only bus code can mark a message as a guest's.
+ */
+export const GUEST_SENDER_KEY = 'guest_sender';
+
+/**
+ * E21 reply-all — envelope metadata key holding the `contact:<id>` a reply to
+ * this message is addressed to, when that is not its sender (a guest's
+ * message is answered through its inviter's contact, the only kind of
+ * recipient the delivery worker dispatches). Reserved: stripped at ingress.
+ */
+export const REPLY_RECIPIENT_KEY = 'reply_recipient';
+
+const RESERVED_KEYS = [SYSTEM_BLOCKS_KEY, SYSTEM_ONLY_KEY, JOURNAL_RUN_KEY, CONTEXT_ONLY_KEY, PENDING_CONTEXT_KEY, GUEST_SENDER_KEY, REPLY_RECIPIENT_KEY] as const;
 
 /**
  * A block attached during the pipeline. `recipient`, when set, limits it to

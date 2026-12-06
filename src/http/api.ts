@@ -60,7 +60,7 @@ import type { AppConfig } from '../config/schema.js';
 import type { MessageEnvelope } from '../types/envelope.js';
 import type { PipelineEngine } from '../pipeline/engine.js';
 import type { PipelineContext, RouteTarget } from '../pipeline/types.js';
-import { PENDING_CONTEXT_KEY, SYSTEM_BLOCKS_KEY, SYSTEM_ONLY_KEY, attachSystemBlock, pendingContextFor, readPendingContext, stripSystemMetadata, systemBlocksFor } from '../core/system-block.js';
+import { GUEST_SENDER_KEY, PENDING_CONTEXT_KEY, REPLY_RECIPIENT_KEY, SYSTEM_BLOCKS_KEY, SYSTEM_ONLY_KEY, attachSystemBlock, pendingContextFor, readPendingContext, stripSystemMetadata, systemBlocksFor } from '../core/system-block.js';
 import type Database from 'better-sqlite3';
 import type { CommandChoice, CommandImage, CommandRegistry, CommandResponse, SlashCommandContext } from '../commands/registry.js';
 import { supportsChoiceButtons, choicesSchema } from '../choices/validate.js';
@@ -340,6 +340,15 @@ export interface InboundSystemOptions {
   blocks?: string[];
   /** E66 — reserved metadata to set after ingress stripping (e.g. `journal_run_id`). */
   metadata?: Record<string, unknown>;
+  /**
+   * E21 reply-all — the message was written by an untrusted guest that the
+   * email adapter admitted into a thread of `conversationContactId` (its
+   * inviter). The sender is never resolved to a contact; the message joins the
+   * inviter's conversation; slash commands, follow-up captures, relays and
+   * inbound-accepted hooks are skipped; a reply to it is addressed to
+   * `contact:<conversationContactId>` (reserved `reply_recipient`).
+   */
+  guest?: { address: string; conversationContactId: string };
 }
 
 /** E66 — the System Message journaler's state, as the HTTP layer uses it. */
@@ -555,6 +564,10 @@ export async function processInbound(
   const metadata: Record<string, unknown> = stripSystemMetadata(message.metadata);
   if (system.systemOnly) metadata[SYSTEM_ONLY_KEY] = true;
   if (system.metadata) Object.assign(metadata, system.metadata);
+  if (system.guest) {
+    metadata[GUEST_SENDER_KEY] = system.guest.address;
+    metadata[REPLY_RECIPIENT_KEY] = `contact:${system.guest.conversationContactId}`;
+  }
   if (message.attachments && message.attachments.length > 0) {
     metadata['attachments'] = message.attachments;
   }
@@ -585,6 +598,7 @@ export async function processInbound(
     sessionId: null,
     sessionCreated: false,
     ...(system.trustedTopic ? { trustedTopic: true } : {}),
+    ...(system.guest ? { guest: true, conversationContactId: system.guest.conversationContactId } : {}),
     config: deps.config,
     db: deps.db,
   };
@@ -596,7 +610,8 @@ export async function processInbound(
   }
   for (const block of system.blocks ?? []) attachSystemBlock(result.envelope.metadata, block);
   // E96 — the contact wrote: clear its answer-needed flag; devices viewing the conversation get the line.
-  notifyInboundAccepted(result.envelope, result.conversationId, system.systemOnly === true);
+  // A guest (E21 reply-all) is not the contact, so it clears nothing.
+  if (!system.guest) notifyInboundAccepted(result.envelope, result.conversationId, system.systemOnly === true);
 
   // ── Follow-up capture check (post-pipeline, pre slash-command dispatch) ──
   // A plain-text, non-slash-command message is checked against any pending
@@ -606,7 +621,7 @@ export async function processInbound(
   // before agent fan-out — exactly like a normal bus-command invocation.
   // consumeFollowUp always deletes on read (single-shot), so whether or not
   // it matches, the capture is gone after this check either way.
-  if (!system.systemOnly && !result.isSlashCommand && result.envelope.payload.type === 'text' && deps.commandRegistry) {
+  if (!system.systemOnly && !system.guest && !result.isSlashCommand && result.envelope.payload.type === 'text' && deps.commandRegistry) {
     const followUp = deps.commandRegistry.consumeFollowUp(result.envelope.channel, result.envelope.sender);
     if (followUp) {
       const body = result.envelope.payload.body;
@@ -667,7 +682,8 @@ export async function processInbound(
   // Set when a provider forwarder asked for the command to be enqueued (E71).
   let providerCommand: { command: string; args_raw: string } | null = null;
 
-  if (result.isSlashCommand && result.slashCommand && deps.commandRegistry) {
+  // A guest (E21 reply-all) never runs a command; slash-command detect skips it too.
+  if (result.isSlashCommand && result.slashCommand && deps.commandRegistry && !system.guest) {
     const commandName = result.slashCommand.name;
     const forced = result.slashCommand.forceProvider === true;
     const cmd = deps.commandRegistry.lookup(commandName);

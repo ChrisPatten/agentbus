@@ -49,6 +49,8 @@ export function createChannelRelay(
 
   return async (ctx) => {
     const e = ctx.envelope;
+    // A guest's text (E21 reply-all) is never relayed into another channel.
+    if (ctx.guest) return ctx;
 
     for (const rule of relays) {
       const { match } = rule;

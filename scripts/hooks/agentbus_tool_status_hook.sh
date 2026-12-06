@@ -234,7 +234,7 @@ print(json.dumps(out))
         BASH_CMD=""
         [[ "$TOOL_NAME" == Bash ]] && BASH_CMD="$(jq -r '.tool_input.command // "" | if type == "string" then . else "" end' <<<"$INPUT")"
         # $cmd is only ever matched against; it is never emitted.
-        STATUS_TEXT="$(jq -r --arg name "$TOOL_NAME" --arg cmd "$BASH_CMD" '
+        STATUS_TEXT="$(jq -r --arg name "$TOOL_NAME" --arg cmd "$BASH_CMD" --argjson r "${AGENTBUS_TOOL_STATUS_PICK:-$RANDOM}" '
           . as $t
           | ( ( if $name == "Bash" then
                   first($t.bash[]? | . as $e
@@ -247,6 +247,7 @@ print(json.dumps(out))
                     | ($p.tools[($name | ltrimstr($p.prefix))] // $p.default))
               // $t.default
               // "Working on it" )
+          | if type == "array" then .[$r % length] else . end
           | .[0:40]
         ' "$PHRASES_FILE" 2>/dev/null)"
         [[ -n "$STATUS_TEXT" ]] || STATUS_TEXT="Working on it"

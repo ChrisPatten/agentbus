@@ -209,15 +209,23 @@ function registerReplyTool(server: McpServer, busBaseUrl: string, agentId: strin
         '`silent`, `no_preview` and `pin` tune Telegram delivery (no notification sound, no link card, pin after sending). ' +
         '`glance` is an optional one-line summary (at most 100 characters) for small glance displays such as Intercom. ' +
         'When a message came from Intercom (the message says so), keep the reply to 1-3 sentences and pass `glance`. ' +
-        "Set `answer_needed` when you need the user's answer before you can continue (shows as needs-you on Intercom until they answer).",
+        "Set `answer_needed` when you need the user's answer before you can continue (shows as needs-you on Intercom until they answer). " +
+        'On email the reply goes to the author of that message plus its other To/Cc recipients (reply-all); pass `reply_all: false` to reply to the author only.',
       inputSchema: {
         message_id: z.string().describe('ID of the message to reply to'),
         body: z.string().min(1).describe('Text body of the reply'),
         choices: choicesSchema.optional().describe(CHOICES_DESCRIPTION),
+        reply_all: z
+          .boolean()
+          .optional()
+          .describe(
+            'Email only. Default true: reply to the author and the message\'s other To/Cc recipients. ' +
+              'false: reply to the author only (a guest\'s message still copies the contact who invited them).',
+          ),
         ...sendOptionFields,
       },
     },
-    async ({ message_id, body, choices, silent, no_preview, pin, glance, answer_needed }) => {
+    async ({ message_id, body, choices, reply_all, silent, no_preview, pin, glance, answer_needed }) => {
       let original: MessageEnvelope;
       try {
         const res = await fetch(`${busBaseUrl}/api/v1/messages/${message_id}`);
@@ -239,6 +247,12 @@ function registerReplyTool(server: McpServer, busBaseUrl: string, agentId: strin
       const originalConversationId = original.metadata?.['conversation_id'];
       const baseMetadata: Record<string, unknown> =
         typeof originalConversationId === 'string' ? { conversation_id: originalConversationId } : {};
+      if (reply_all === false) baseMetadata['email_reply_all'] = false;
+      // A guest's email (E21 reply-all) is answered through the contact who
+      // invited them: the bus sets `reply_recipient`, and only it can.
+      const replyRecipient = original.metadata?.['reply_recipient'];
+      const recipient =
+        typeof replyRecipient === 'string' && replyRecipient.startsWith('contact:') ? replyRecipient : original.sender;
       const withChoices = applyChoices(
         original.channel,
         body,
@@ -249,7 +263,7 @@ function registerReplyTool(server: McpServer, busBaseUrl: string, agentId: strin
         channel: original.channel,
         topic: original.topic,
         sender: original.recipient,
-        recipient: original.sender,
+        recipient,
         reply_to: original.id,
         priority: 'normal' as const,
         payload: { type: 'text' as const, body: withChoices.body },

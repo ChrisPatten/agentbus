@@ -106,6 +106,20 @@ export interface PipelineContext {
    * through `processInbound`'s in-process options; no HTTP caller can set it.
    */
   trustedTopic?: boolean;
+  /**
+   * The sender is an untrusted guest (a non-contact admitted into an email
+   * thread by a trusted contact). Contact-resolve never resolves it, no slash
+   * command, follow-up capture, relay or journal-hold notice runs for it. Set
+   * only through `processInbound`'s in-process options; no HTTP caller can set it.
+   */
+  guest?: boolean;
+  /**
+   * Contact whose conversation this message joins when that is not the
+   * sender's own (a guest's message joins its inviter's thread conversation).
+   * Route-resolve, pool-route-resolve and transcript-log key the conversation
+   * and session on it; the envelope's sender is left as is. In-process only.
+   */
+  conversationContactId?: string;
   /** Reason the pipeline was aborted (set by the stage returning null) */
   abortReason?: string;
   /** Infrastructure references — stages read these, never mutate */

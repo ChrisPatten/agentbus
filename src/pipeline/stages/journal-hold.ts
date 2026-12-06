@@ -18,7 +18,8 @@ export function createJournalHoldNotice(
   notify: (run: ActiveSystemRun, ctx: { contactId: string; channel: string; topic: string; conversationId: string }) => void,
 ): PipelineStage {
   return async (ctx) => {
-    if (ctx.isSlashCommand || isSystemOnly(ctx.envelope.metadata) || !ctx.conversationId) return ctx;
+    // A guest (E21 reply-all) is not told anything by the bus.
+    if (ctx.guest || ctx.isSlashCommand || isSystemOnly(ctx.envelope.metadata) || !ctx.conversationId) return ctx;
     const run = gate.runForConversation(ctx.conversationId);
     if (!run || !ctx.routes.some((r) => r.recipientId === run.recipient)) return ctx;
     const claimed = gate.claimNotice(ctx.conversationId);

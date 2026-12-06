@@ -27,11 +27,14 @@ export const SUBJECT_MAX_CHARS = BOUNDS.subject;
 /** Built-in fallback when no phrases file can be read. */
 const FALLBACK = 'Working on it';
 
+/** One phrase, or several to pick from at random. */
+export type Phrase = string | string[];
+
 export interface PhrasesFile {
-  default?: string;
-  tools?: Record<string, string>;
-  bash?: Array<{ commands: string[]; text: string }>;
-  prefixes?: Array<{ prefix: string; default?: string; tools?: Record<string, string> }>;
+  default?: Phrase;
+  tools?: Record<string, Phrase>;
+  bash?: Array<{ commands: string[]; text: Phrase }>;
+  prefixes?: Array<{ prefix: string; default?: Phrase; tools?: Record<string, Phrase> }>;
 }
 
 export const DEFAULT_PHRASES_PATH = fileURLToPath(
@@ -69,19 +72,26 @@ function clamp(phrase: string): string {
  * The fixed phrase for a tool call. Never throws, never returns an empty
  * string, never includes anything from `input`.
  */
-export function phraseForToolCall(name: string, input: Record<string, unknown>, table: PhrasesFile): string {
-  const fallback = table.default?.trim() || FALLBACK;
+export function phraseForToolCall(
+  name: string,
+  input: Record<string, unknown>,
+  table: PhrasesFile,
+  random: () => number = Math.random,
+): string {
+  const pick = (p: Phrase | undefined): string | undefined =>
+    Array.isArray(p) ? p[Math.floor(random() * p.length)] : p;
+  const fallback = pick(table.default)?.trim() || FALLBACK;
   if (name === 'Bash' && table.bash) {
     const command = typeof input['command'] === 'string' ? input['command'] : '';
     for (const entry of table.bash) {
-      if (entry.commands?.length && entry.text && bashRegex(entry.commands).test(command)) return clamp(entry.text);
+      if (entry.commands?.length && entry.text && bashRegex(entry.commands).test(command)) return clamp(pick(entry.text) ?? fallback);
     }
   }
-  const exact = table.tools?.[name];
+  const exact = pick(table.tools?.[name]);
   if (exact) return clamp(exact);
   for (const p of table.prefixes ?? []) {
     if (!p.prefix || !name.startsWith(p.prefix)) continue;
-    const phrase = p.tools?.[name.slice(p.prefix.length)] ?? p.default;
+    const phrase = pick(p.tools?.[name.slice(p.prefix.length)] ?? p.default);
     if (phrase) return clamp(phrase);
   }
   return clamp(fallback);

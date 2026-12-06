@@ -22,12 +22,13 @@ describe('journal-hold notice stage (E66 S66.8)', () => {
     expect(notify.mock.calls[0]![1]).toEqual({ contactId: 'chris', channel: 'telegram', topic: 'general', conversationId: 'conv-1' });
   });
 
-  it('skips slash commands, system-only turns, other conversations and other agents', async () => {
+  it('skips slash commands, guests (E21), system-only turns, other conversations and other agents', async () => {
     const gate = new JournalRunGate();
     void gate.start(run);
     const notify = vi.fn();
     const stage = createJournalHoldNotice(gate, notify);
     await stage(ctx({ isSlashCommand: true }));
+    await stage(ctx({ guest: true }));
     await stage(ctx({}, { system_only: true }));
     await stage(ctx({ conversationId: 'conv-2' }));
     await stage(ctx({ routes: [{ adapterId: 'claude-code', recipientId: 'agent:other' }] }));

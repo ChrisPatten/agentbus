@@ -1603,7 +1603,10 @@ export class TelegramAdapter implements AdapterInstance {
   reportToolCall(contactId: string, text: string, channel?: string, topic?: string, placeholder?: boolean): void {
     const resolved = this.resolveChatAndTopic(contactId, channel, topic);
     if (resolved) {
-      this.appendToolCallLine(resolved.chatId, text, resolved.messageThreadId, placeholder);
+      // Status phrases (placeholder lines) are italic so they read as thought, not speech.
+      // Text containing "_" stays plain: it would break legacy Markdown.
+      const line = placeholder && !text.includes('_') ? `_${text}_` : text;
+      this.appendToolCallLine(resolved.chatId, line, resolved.messageThreadId, placeholder);
     } else {
       console.warn(`${this.tag} reportToolCall: no chat_id for contact "${contactId}"`);
     }

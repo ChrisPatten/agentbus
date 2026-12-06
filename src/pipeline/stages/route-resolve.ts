@@ -55,7 +55,9 @@ export function createRouteResolve(config: AppConfig, db: Database.Database): Pi
     }
 
     // Compute conversation_id: sha256(sorted([contact_id, channel, topic]).join(':'))
-    const contactId = e.sender.startsWith('contact:') ? e.sender.slice('contact:'.length) : e.sender;
+    // A guest's message (E21 reply-all) joins its inviter's conversation.
+    const contactId = ctx.conversationContactId
+      ?? (e.sender.startsWith('contact:') ? e.sender.slice('contact:'.length) : e.sender);
     const conversationId = computeConversationId(contactId, e.channel, e.topic);
     ctx.conversationId = conversationId;
 

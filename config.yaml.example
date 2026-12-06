@@ -49,7 +49,8 @@ adapters:
   #     host: smtp.mail.me.com
   #     port: 587
   #     from: Assistant <assistant@icloud.com>   # defaults to imap.user
-  #   require_auth: true             # drop mail that fails SPF/DKIM/DMARC for its From domain
+  #   require_auth: true             # drop mail whose DKIM doesn't verify and align with its From domain
+  #   guest_inviters: [chris]        # contacts whose authenticated mail may bring guests into a thread (default none)
   # Multi-account form (ids "email:peggy", "email:work"):
   # email:
   #   peggy:

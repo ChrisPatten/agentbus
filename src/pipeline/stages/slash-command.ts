@@ -10,6 +10,8 @@ import type { PipelineStage } from '../types.js';
  */
 export const slashCommandDetect: PipelineStage = async (ctx) => {
   if (ctx.envelope.payload.type !== 'text') return ctx;
+  // A guest (E21 reply-all) can never run a command.
+  if (ctx.guest) return ctx;
   const body = ctx.envelope.payload.body;
   if (!body.startsWith('/')) return ctx;
 

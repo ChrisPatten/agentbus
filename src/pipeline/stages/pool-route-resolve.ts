@@ -27,9 +27,10 @@ export function createPoolRouteResolve(poolManagers: Map<string, PoolManager>): 
   return async (ctx) => {
     if (ctx.routes.length === 0 || !ctx.conversationId) return ctx;
     const conversationId = ctx.conversationId;
-    const contactId = ctx.envelope.sender.startsWith('contact:')
-      ? ctx.envelope.sender.slice('contact:'.length)
-      : ctx.envelope.sender;
+    const contactId = ctx.conversationContactId
+      ?? (ctx.envelope.sender.startsWith('contact:')
+        ? ctx.envelope.sender.slice('contact:'.length)
+        : ctx.envelope.sender);
     // E53 S53.2 — carried by the scheduler (fireItem()) as metadata.schedule_model
     // when the fired schedule has a non-null model; undefined/absent/empty
     // otherwise. Normalized to `null` (rather than left `undefined`) so

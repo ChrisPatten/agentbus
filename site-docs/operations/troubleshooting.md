@@ -66,7 +66,8 @@ Common causes: Claude Code isn't signed in for the user the bus runs as, `claude
 
 | Problem | Fix |
 |---|---|
-| Mail never reaches the agent | Check the sender is listed under a contact's `email.address`, and look for a dropped-mail line in the logs. Mail that fails sender authentication is dropped while `require_auth` is on. |
+| Mail never reaches the agent | Check the sender is listed under a contact's `email.address`, and look for a dropped-mail line in the logs. Mail whose DKIM signature doesn't verify and match its From domain is dropped while `require_auth` is on, and so is mail with more than one From address. |
+| A guest's reply never reaches the agent | The log line says which rule failed: the guest must be copied in by a contact listed in `guest_inviters`, sign their mail with DKIM, reply in the same thread, and keep that contact on To or Cc. |
 | The adapter is `unhealthy` | Wrong host, port or password. Many providers need an app-specific password. |
 | Mail sent while the bus was stopped was ignored | Expected: the bus only picks up new mail. Resend it. |
 

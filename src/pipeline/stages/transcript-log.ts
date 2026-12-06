@@ -45,9 +45,13 @@ export function createTranscriptLog(db: Database.Database, config: AppConfig): P
     const now = new Date().toISOString();
     const idleThresholdMs = config.memory.session_idle_threshold_ms;
 
-    const contactId = e.sender.startsWith('contact:')
+    // The author, for the transcript row.
+    const authorId = e.sender.startsWith('contact:')
       ? e.sender.slice('contact:'.length)
       : e.sender;
+    // The conversation's contact, for the session and registry rows: the
+    // author, or a guest's inviter (E21 reply-all), whose conversation it joins.
+    const contactId = ctx.conversationContactId ?? authorId;
 
     if (!ctx.conversationId) {
       console.warn('[pipeline:transcript-log] ctx.conversationId is null — skipping transcript');
@@ -151,7 +155,7 @@ export function createTranscriptLog(db: Database.Database, config: AppConfig): P
       sessionId,
       now,
       e.channel,
-      contactId,
+      authorId,
       'inbound',
       e.payload.type === 'reaction'
         ? `[reaction:${e.payload.removed ? 'removed' : 'added'} ${e.payload.emoji} → ${e.payload.target_message_id}]`
