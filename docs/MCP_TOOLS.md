@@ -17,7 +17,7 @@ Errors come back as `{ "content": [{ "type": "text", "text": "Error: ..." }], "i
 | `react_to_message` | Emoji reaction on a message | Always |
 | `create_telegram_topic` | Create a forum topic in a Telegram group | A Telegram adapter is configured |
 | `send_location`, `send_venue`, `send_contact` | Map card, venue card or contact card (E81) | A Telegram adapter is configured |
-| `send_document` | Upload an allow-listed local file as a document or photo (E81) | A Telegram adapter is configured |
+| `send_document` | Upload an allow-listed local file as a document or photo (E81); an attachment on iMessage (E106) | A Telegram or BlueBubbles adapter is configured |
 | `ask_input` | Ask for a location, contact, person or free text (E81) | A Telegram adapter is configured |
 | `send_rich` | Rich message: tables, collapsible sections, buttons (E81) | A Telegram adapter is configured |
 | `edit_message` | Edit a message you sent, in place (E81) | A Telegram adapter is configured |
@@ -229,6 +229,12 @@ Input: `{ "message_id": "<bus id>", "emoji": "👍" }`
 Output: `{ "success": true, "emoji": "👍", "message_id": "..." }`, or `{ "success": false, "reason": "Reactions not supported on channel: email" }` on a channel without reactions.
 
 Telegram accepts a fixed set of about 74 reaction emoji. Anything else is sent as a plain text message instead. Variation selectors are stripped automatically.
+
+On `imessage:*` (E106) the emoji becomes a tapback: ❤️ love, 👍 like, 👎 dislike, 😂 laugh, ‼️ emphasize, ❓ question. Any other emoji is an error (`{ "success": false, "error": "... is not an iMessage tapback. Supported: ..." }`, HTTP 502). Needs the BlueBubbles private API. See [BLUEBUBBLES_ADAPTER.md](BLUEBUBBLES_ADAPTER.md).
+
+### iMessage (E106)
+
+The `imessage:<agent>` channel is served by the BlueBubbles adapter ([BLUEBUBBLES_ADAPTER.md](BLUEBUBBLES_ADAPTER.md)). `reply` and `send_message` work as on any channel, with these differences: Markdown is flattened to plain text; `choices` become a numbered list, and the contact's typed "2" or label text comes back as `[tapped] <label>`; `silent`, `no_preview`, `pin`, `glance` and `reply_all` have no effect. `send_document` sends the file as an attachment (paths limited by `adapters.bluebubbles.send_paths`; the caption follows as a text). `send_location`, `send_venue`, `send_contact`, `ask_input`, `send_rich`, `edit_message` and `pin_message` send their plain-text fallback or are unsupported. A send the server accepted can still fail in Messages; that arrives as a delivery failure and in the adapter status.
 
 ### E81 Telegram-native tools
 

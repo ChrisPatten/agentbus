@@ -58,6 +58,18 @@ adapters:
   #   work:
   #     imap: { host: imap.fastmail.com, user: me@work.com, password: ${FASTMAIL_PW} }
 
+  # ── BlueBubbles iMessage (E106) — docs/BLUEBUBBLES_ADAPTER.md ────────────────
+  # The agent's own Apple ID in a macOS VM; channel imessage:<agent>. Secrets come from
+  # the environment variables named here (see .env.example), never from this file.
+  # bluebubbles:
+  #   enabled: true
+  #   server_url: http://192.168.65.2:1234
+  #   password_env: BLUEBUBBLES_PASSWORD
+  #   webhook_token_env: BLUEBUBBLES_WEBHOOK_TOKEN
+  #   private_api: true
+  #   allowed_source_cidrs: ["192.168.65.0/24", "127.0.0.1/32"]
+  #   agent: peggy                # channel becomes imessage:peggy
+
   # ── Pebble Ring voice-memo webhook — docs/PEBBLE_ADAPTER.md ──────────────────
   # pebble:
   #   enabled: true
@@ -227,6 +239,8 @@ contacts:
       # email:                       # inbound allowlist; a string or a list
       #   address:
       #     - alice@example.com
+      # bluebubbles:
+      #   handle: ["+15551234567", "alice@example.com"]   # iMessage handles (inbound allowlist); a string or a list
       # pebble:
       #   token: "long-random-bearer-token"   # identifies this contact on the Pebble webhook
       # siri:

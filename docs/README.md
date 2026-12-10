@@ -33,6 +33,7 @@ Technical reference for operators and contributors. The public landing page live
 |---|---|
 | [TELEGRAM_ADAPTER.md](TELEGRAM_ADAPTER.md) | Bots, groups and forum topics, reactions, live tool-call status, command menus |
 | [EMAIL_ADAPTER.md](EMAIL_ADAPTER.md) | IMAP IDLE, SMTP replies, anti-spoofing, threading, Markdown rendering |
+| [BLUEBUBBLES_ADAPTER.md](BLUEBUBBLES_ADAPTER.md) | iMessage through BlueBubbles (E106): VM setup, webhook route and registration, contacts allow-list, tapbacks, delivery tracking |
 | [PEBBLE_ADAPTER.md](PEBBLE_ADAPTER.md) | Pebble Ring voice-memo webhook |
 | [SLACK_ADAPTER.md](SLACK_ADAPTER.md) | Slack channel (outbound POC): DMs through a JWT-authenticated n8n webhook |
 | [SIRI_ADAPTER.md](SIRI_ADAPTER.md) | Siri channel: the Peggy iOS app's ask endpoint, prompt contract, tailnet exposure, latency probe |

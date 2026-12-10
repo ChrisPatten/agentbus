@@ -125,12 +125,10 @@ Effort: S (under an hour), M (an afternoon), L (a day or more).
 ## P2: Dead code and unused surface area
 
 - [ ] **Config fields that nothing reads.** (S)
-  `bus.log_level`, `pipeline.stages`, `adapters.claude-code.sampling_max_tokens`,
-  `adapters.*.plugin`, and the whole `adapters.bluebubbles` block
-  (`src/config/schema.ts`). No BlueBubbles adapter exists and no plugin loader
-  exists (E4 and E11 were never implemented). Remove the fields or implement
-  the features; today they validate silently and mislead operators. Also drop
-  `BLUEBUBBLES_PASSWORD` from `.env.example`.
+  `bus.log_level`, `pipeline.stages`, `adapters.claude-code.sampling_max_tokens`
+  and `adapters.*.plugin` (`src/config/schema.ts`). No plugin loader exists (E11
+  was never implemented). Remove the fields or implement the features; today they
+  validate silently and mislead operators.
 
 - [ ] **`src/mcp/sampling-queue.ts` is unused.** (S)
   Only its test imports it. E13 shipped channel notifications instead of
