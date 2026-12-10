@@ -351,6 +351,13 @@ export interface InboundSystemOptions {
    * `contact:<conversationContactId>` (reserved `reply_recipient`).
    */
   guest?: { address: string; conversationContactId: string };
+  /**
+   * E107 — the conversation this message joins when it is not the sender's own
+   * and the sender is a real contact (a contact who writes in an iMessage group
+   * owned by another contact). Ignored with `guest`, which sets it itself. The
+   * sender is still resolved and trusted as a contact.
+   */
+  conversationContactId?: string;
 }
 
 /** E66 — the System Message journaler's state, as the HTTP layer uses it. */
@@ -600,7 +607,9 @@ export async function processInbound(
     sessionId: null,
     sessionCreated: false,
     ...(system.trustedTopic ? { trustedTopic: true } : {}),
-    ...(system.guest ? { guest: true, conversationContactId: system.guest.conversationContactId } : {}),
+    ...(system.guest
+      ? { guest: true, conversationContactId: system.guest.conversationContactId }
+      : system.conversationContactId ? { conversationContactId: system.conversationContactId } : {}),
     config: deps.config,
     db: deps.db,
   };

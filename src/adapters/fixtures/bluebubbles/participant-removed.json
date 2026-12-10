@@ -1,0 +1,21 @@
+{
+  "type": "participant-removed",
+  "data": {
+    "originalROWID": 120,
+    "guid": "AAAAAAAA-0000-4000-8000-000000000020",
+    "text": null,
+    "handle": { "originalROWID": 3, "address": "+16175550199", "service": "iMessage" },
+    "handleId": 3,
+    "otherHandle": 1,
+    "attachments": [],
+    "error": 0,
+    "dateCreated": 1796920100000,
+    "isFromMe": false,
+    "itemType": 1,
+    "groupActionType": 1,
+    "groupTitle": null,
+    "chats": [
+      { "originalROWID": 7, "guid": "any;+;chat000000000000000001", "style": 43, "chatIdentifier": "chat000000000000000001", "displayName": "" }
+    ]
+  }
+}

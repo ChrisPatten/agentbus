@@ -11,7 +11,16 @@
 import type { BlueBubblesClient } from './bluebubbles-client.js';
 import { BLUEBUBBLES_WEBHOOK_PATH } from './bluebubbles-util.js';
 
-export const WEBHOOK_EVENTS = ['new-message', 'updated-message', 'message-send-error'] as const;
+/** E107 added the four group events; the adapter ignores them while `groups.enabled` is false. */
+export const WEBHOOK_EVENTS = [
+  'new-message',
+  'updated-message',
+  'message-send-error',
+  'participant-added',
+  'participant-removed',
+  'participant-left',
+  'group-name-change',
+] as const;
 
 export interface RegisterResult {
   /** Stale bus-core webhooks deleted. */

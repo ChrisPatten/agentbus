@@ -46,7 +46,9 @@ export function registerMessagingTools(server: McpServer, busBaseUrl: string, ag
               'conversation is actually threaded. To target a specific Telegram forum topic ' +
               '(e.g. one created via create_telegram_topic), pass the `topic` value it returned ' +
               '(a "thread:<hash>" id) — not the channel or a plain topic name. For app, ' +
-              'omit topic for Main or use an existing app session thread:<hash> topic from list_sessions.',
+              'omit topic for Main or use an existing app session thread:<hash> topic from list_sessions. ' +
+              'On imessage:<agent> a group chat has its own thread:<hash> topic (the "Chat key" in the message\'s imessage-group block): ' +
+              'passing it sends to that whole group; no topic is a 1:1 message.',
           ),
         reply_to: z.string().optional().describe('Bus message ID this message is replying to'),
         priority: z

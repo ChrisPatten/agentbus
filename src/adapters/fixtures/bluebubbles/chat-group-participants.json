@@ -1,0 +1,20 @@
+{
+  "status": 200,
+  "message": "Success",
+  "data": {
+    "originalROWID": 7,
+    "guid": "any;+;chat000000000000000001",
+    "style": 43,
+    "chatIdentifier": "chat000000000000000001",
+    "isArchived": false,
+    "displayName": "",
+    "participants": [
+      { "originalROWID": 1, "address": "+16175550101", "service": "iMessage", "uncanonicalizedId": "+16175550101", "country": "US" },
+      { "originalROWID": 3, "address": "+16175550199", "service": "iMessage", "uncanonicalizedId": "+16175550199", "country": "US" }
+    ],
+    "isFiltered": false,
+    "groupId": "00000000-0000-4000-8000-000000000001",
+    "properties": [],
+    "lastAddressedHandle": ""
+  }
+}
