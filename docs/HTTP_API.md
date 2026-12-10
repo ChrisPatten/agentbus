@@ -53,6 +53,7 @@ Set `bus.host: 0.0.0.0` to accept connections from other hosts, for example a re
 | POST | `/api/v1/context` | Hand a hidden context note to Main or a primary Telegram DM (the `share_context` tool, E82, E83) |
 | POST | `/api/v1/inbound` | Submit an inbound message to the pipeline |
 | POST | `/api/v1/webhooks/pebble` | Pebble Ring voice-memo ingress (when configured) |
+| POST | `/api/v1/bluebubbles/webhook?token=` | BlueBubbles iMessage webhook (when `adapters.bluebubbles.enabled`); authenticates by its own query token and source IP, exempt from `X-Bus-Token`; see [BLUEBUBBLES_ADAPTER.md](BLUEBUBBLES_ADAPTER.md) |
 | POST | `/api/v1/siri/ask` | Siri ask: submit a question and wait for the agent's reply (when configured) |
 | GET | `/api/v1/siri/health` | Siri channel reachability and routing check (when configured) |
 | GET | `/api/v1/messages/pending` | Dequeue messages for a recipient |

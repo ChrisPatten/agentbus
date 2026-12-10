@@ -58,3 +58,11 @@ describe('choiceCommandsSchema (E54)', () => {
     expect(choiceCommandsSchema.safeParse(Array.from({ length: 9 }, () => null)).success).toBe(false);
   });
 });
+
+describe('applyChoices on iMessage (E106)', () => {
+  it('leaves the body alone and carries metadata.choices, so the adapter renders the numbered list and remembers the prompt', async () => {
+    const { applyChoices } = await import('./validate.js');
+    expect(applyChoices('imessage:peggy', 'Book it?', {}, ['Yes', 'No'])).toEqual({ body: 'Book it?', metadata: { choices: ['Yes', 'No'] } });
+    expect(applyChoices('email:peggy', 'Book it?', {}, ['Yes', 'No']).body).toBe('Book it?\n\n1. Yes\n2. No');
+  });
+});

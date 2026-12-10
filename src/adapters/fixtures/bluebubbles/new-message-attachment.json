@@ -1,0 +1,50 @@
+{
+  "type": "new-message",
+  "data": {
+    "originalROWID": 101,
+    "guid": "AAAAAAAA-0000-4000-8000-000000000007",
+    "text": "",
+    "attributedBody": null,
+    "handle": {
+      "originalROWID": 3,
+      "address": "+16175550101",
+      "service": "iMessage",
+      "uncanonicalizedId": null,
+      "country": "us"
+    },
+    "handleId": 3,
+    "otherHandle": 0,
+    "attachments": [
+      {
+        "originalROWID": 9,
+        "guid": "att-guid-0001",
+        "mimeType": "image/png",
+        "transferName": "photo.png",
+        "totalBytes": 8
+      }
+    ],
+    "subject": null,
+    "error": 0,
+    "dateCreated": 1796920000000,
+    "dateRead": 0,
+    "dateDelivered": null,
+    "isDelivered": false,
+    "isFromMe": false,
+    "itemType": 0,
+    "groupTitle": null,
+    "balloonBundleId": null,
+    "associatedMessageGuid": null,
+    "associatedMessageType": null,
+    "threadOriginatorGuid": null,
+    "chats": [
+      {
+        "originalROWID": 7,
+        "guid": "any;-;+16175550101",
+        "style": 45,
+        "chatIdentifier": "+16175550101",
+        "displayName": ""
+      }
+    ],
+    "partCount": 1
+  }
+}

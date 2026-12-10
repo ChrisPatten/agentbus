@@ -64,6 +64,8 @@ import { GUEST_SENDER_KEY, PENDING_CONTEXT_KEY, REPLY_RECIPIENT_KEY, SYSTEM_BLOC
 import type Database from 'better-sqlite3';
 import type { CommandChoice, CommandImage, CommandRegistry, CommandResponse, SlashCommandContext } from '../commands/registry.js';
 import { supportsChoiceButtons, choicesSchema } from '../choices/validate.js';
+import { registerBlueBubblesWebhook } from './bluebubbles-webhook.js';
+import { isBlueBubblesWebhookUrl, redactUrlForLog } from '../adapters/bluebubbles-util.js';
 import { OutboundStore } from '../outbound/store.js';
 import { MAX_CHOICES, MAX_CHOICE_LABEL_LENGTH } from '../choices/types.js';
 import {
@@ -879,6 +881,8 @@ export async function createHttpServer(deps: HttpServerDeps): Promise<FastifyIns
       if (isIntercomUrl(req.url)) return;
       // E96: the surface API authenticates devices by their own credentials.
       if (isSurfaceUrl(req.url)) return;
+      // E106: BlueBubbles cannot send headers; its webhook route authenticates by its own query token.
+      if (config.adapters.bluebubbles?.enabled && isBlueBubblesWebhookUrl(req.url)) return;
       // E89: the notification API carries its own Bearer tokens (notifications.api_tokens_env).
       if (config.notifications?.enabled && isNotificationsApiUrl(req.url)) return;
       const provided = req.headers['x-bus-token'];
@@ -891,9 +895,12 @@ export async function createHttpServer(deps: HttpServerDeps): Promise<FastifyIns
   server.addHook('onRequest', async (req) => {
     const skip = req.url === '/api/v1/health' || req.url.startsWith('/api/v1/messages/pending');
     if (!skip) {
-      console.log(`[http] ${req.method} ${req.url} from ${req.ip}`);
+      console.log(`[http] ${req.method} ${redactUrlForLog(req.url)} from ${req.ip}`);
     }
   });
+
+  // E106: BlueBubbles iMessage webhook (only when adapters.bluebubbles.enabled).
+  registerBlueBubblesWebhook(server, { config, registry });
 
   // GET /api/v1/health
   server.get('/api/v1/health', async (_req, _reply) => {

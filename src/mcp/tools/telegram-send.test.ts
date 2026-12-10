@@ -147,6 +147,22 @@ describe('E81 MCP tools', () => {
       await client.close();
     });
 
+    it('E106: on an iMessage channel carries the file under metadata.bluebubbles_send and honours adapters.bluebubbles.send_paths', async () => {
+      const bbConfig = { agents: {}, adapters: { bluebubbles: { enabled: true, server_url: 'http://x:1', agent: 'peggy', send_paths: [dir] } } } as unknown as AppConfig;
+      const client = await makeClient(bbConfig);
+      const ok = await client.callTool({ name: 'send_document', arguments: { to: 'contact:chris', channel: 'imessage:peggy', path: join(dir, 'a.pdf'), caption: 'Hi' } });
+      expect(ok.isError).toBeFalsy();
+      expect(posted[0]!.body.metadata.bluebubbles_send).toEqual({ kind: 'document', path: join(dir, 'a.pdf'), caption: 'Hi' });
+      expect(posted[0]!.body.metadata).not.toHaveProperty('telegram_send');
+      const outside = realpathSync(mkdtempSync(join(tmpdir(), 'e106-out-')));
+      writeFileSync(join(outside, 's.txt'), 'x');
+      const bad = await client.callTool({ name: 'send_document', arguments: { to: 'contact:chris', channel: 'imessage:peggy', path: join(outside, 's.txt') } });
+      expect(bad.isError).toBe(true);
+      expect(posted).toHaveLength(1);
+      rmSync(outside, { recursive: true, force: true });
+      await client.close();
+    });
+
     it('supports as=photo', async () => {
       const client = await makeClient(config);
       await client.callTool({ name: 'send_document', arguments: { ...addr, path: join(dir, 'a.pdf'), as: 'photo' } });

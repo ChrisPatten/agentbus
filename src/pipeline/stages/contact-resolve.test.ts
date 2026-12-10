@@ -183,3 +183,17 @@ describe('contact-resolve stage', () => {
     expect(result!.envelope.sender).toBe('platform:email:peggy:stranger@spam.com');
   });
 });
+
+describe('contact-resolve: iMessage handles (E106)', () => {
+  it('resolves any of a contact\'s handles, in any common format, on imessage:<agent>', async () => {
+    const config = {
+      contacts: { chris: { id: 'chris', displayName: 'Chris', platforms: { bluebubbles: { handle: ['(617) 555-0101', 'Chris@Example.com'] } } } },
+    } as unknown as import('../../config/schema.js').AppConfig;
+    const stage = createContactResolve(config);
+    for (const sender of ['+16175550101', 'chris@example.com']) {
+      const ctx = { envelope: { channel: 'imessage:peggy', sender, metadata: {} } } as never;
+      const out = (await stage(ctx)) as { envelope: { sender: string } };
+      expect(out.envelope.sender).toBe('contact:chris');
+    }
+  });
+});

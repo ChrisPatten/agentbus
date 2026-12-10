@@ -46,6 +46,7 @@ export default defineConfig({
         items: [
           { text: 'Telegram', link: '/channels/telegram' },
           { text: 'Email', link: '/channels/email' },
+          { text: 'iMessage', link: '/channels/imessage' },
           { text: 'Mac app', link: '/channels/mac-app' },
           { text: 'Siri', link: '/channels/siri' },
           { text: 'Intercom', link: '/channels/intercom' },

@@ -244,6 +244,11 @@ function loadMigrations(): Migration[] {
       description: 'notifications: reply, replied_at, reply_via, resolution columns (E105)',
       sql: readFileSync(join(migrationsDir, '048_notification_replies.sql'), 'utf-8'),
     },
+    {
+      version: 49,
+      description: 'BlueBubbles adapter: seen message guids and per-contact chat guids (E106)',
+      sql: readFileSync(join(migrationsDir, '049_bluebubbles_state.sql'), 'utf-8'),
+    },
   ];
 }
 

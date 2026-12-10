@@ -1,4 +1,5 @@
 import type { AppConfig } from '../../config/schema.js';
+import { configuredHandles, isImessageChannel, normalizeHandle } from '../../adapters/bluebubbles-util.js';
 import type { PipelineStage, ResolvedContact } from '../types.js';
 
 type ContactEntry = AppConfig['contacts'][string];
@@ -29,7 +30,7 @@ export function createContactResolve(config: AppConfig): PipelineStage {
       }
     }
     if (contact.platforms.bluebubbles) {
-      byBlueBubblesHandle.set(contact.platforms.bluebubbles.handle, contact);
+      for (const h of configuredHandles(contact.platforms.bluebubbles.handle)) byBlueBubblesHandle.set(h, contact);
     }
     if (contact.platforms.email) {
       const addrs = contact.platforms.email.address;
@@ -69,8 +70,8 @@ export function createContactResolve(config: AppConfig): PipelineStage {
       found = byTelegramUserId.get(e.sender) ?? byTelegramUsername.get(e.sender);
     } else if (e.channel === 'email' || e.channel.startsWith('email:')) {
       found = byEmailAddress.get(e.sender.toLowerCase());
-    } else if (e.channel === 'bluebubbles') {
-      found = byBlueBubblesHandle.get(e.sender);
+    } else if (e.channel === 'bluebubbles' || isImessageChannel(e.channel)) {
+      found = byBlueBubblesHandle.get(normalizeHandle(e.sender));
     }
 
     if (found) {
