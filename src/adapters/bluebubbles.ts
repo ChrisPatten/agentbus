@@ -10,16 +10,19 @@
  *
  * Inbound: only `new-message` events become envelopes, from known contacts
  * only (the Apple ID is reachable by anyone, so the handle allow-list is the
- * safety boundary). Own sends coming back, repeated guids, tapbacks, group
- * chats and unknown senders are dropped without waking the agent.
+ * safety boundary). Own sends coming back, repeated guids, tapbacks and
+ * unknown senders are dropped without waking the agent. Group chats (E107,
+ * `groups.enabled`) are each their own conversation: contacts are accepted,
+ * other participants only as untrusted guests while an inviter is in the group
+ * (see bluebubbles-groups.ts); with groups off they are dropped as in E106.
  *
  * Outbound: the delivery worker calls send(). Text goes through
  * `POST /message/text` with `tempGuid` = the bus message id; Markdown is
  * flattened; `choices` become a numbered list that a typed answer maps back to
  * `[tapped] <label>`.
  *
- * Channel `imessage:<agent>`; adapter id `bluebubbles`. Group chats, FaceTime,
- * edits and unsends are out of scope.
+ * Channel `imessage:<agent>`; adapter id `bluebubbles`. FaceTime, edits and
+ * unsends are out of scope.
  */
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -34,6 +37,9 @@ import type { MessageQueue } from '../core/queue.js';
 import type { PipelineEngine } from '../pipeline/engine.js';
 import type { CommandRegistry } from '../commands/registry.js';
 import { ChoiceStore } from '../choices/store.js';
+import { sanitizeDisplayName } from './email-thread.js';
+import { renderSystemBlock } from '../core/system-block.js';
+import { isThreadTopic } from '../pipeline/types.js';
 import { resolveChoiceTap } from '../choices/tap.js';
 import { parseChoices, parseChoiceCommands } from '../choices/parse.js';
 import { DEFAULT_CHOICE_TTL_MS } from '../choices/types.js';
@@ -56,6 +62,16 @@ import {
   SUPPORTED_TAPBACK_EMOJI,
   tapbackFor,
 } from './bluebubbles-util.js';
+import {
+  GROUP_EVENTS,
+  GROUP_PARTICIPANT_EVENTS,
+  ParticipantCache,
+  checkGroupAdmission,
+  groupBlockText,
+  groupTopic,
+  guestBlockText,
+  guestMessageBody,
+} from './bluebubbles-groups.js';
 
 const HEALTH_INTERVAL_MS = 60_000;
 const SEEN_RETENTION_MS = 14 * 24 * 60 * 60 * 1000;
@@ -83,6 +99,8 @@ export interface BlueBubblesAdapterDeps {
   noHealthTimer?: boolean;
   /** Delays after a send at which the message row is re-read to catch a late failure (ms). Default 5 s and 30 s. */
   postSendCheckMs?: number[];
+  /** Clock for the participant cache (tests). */
+  now?: () => number;
   /** Called once when a send that the server accepted turns out to have failed in Messages. */
   onSendFailed?: (envelope: MessageEnvelope, reason: string) => void;
 }
@@ -97,6 +115,8 @@ export type WebhookOutcome =
   | 'ignored:duplicate'
   | 'ignored:association'
   | 'ignored:group'
+  | 'ignored:group-sender'
+  | 'group-updated'
   | 'ignored:unknown-sender'
   | 'ignored:empty'
   | 'error';
@@ -108,6 +128,18 @@ interface Health {
   privateApi: boolean | null;
   helperConnected: boolean | null;
   lastError: string | null;
+}
+
+/** What the group admission decided about a message (E107). */
+interface GroupInbound {
+  topic: string;
+  /** Contact whose conversation the group is. */
+  owner: string;
+  /** Normalised handle when the sender is an admitted guest, else null. */
+  guestHandle: string | null;
+  groupName: string;
+  /** Normalised handles of the other participants, null when unknown. */
+  participants: string[] | null;
 }
 
 const defaultSleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
@@ -149,6 +181,9 @@ export class BlueBubblesAdapter implements AdapterInstance {
   /** In-flight inbound work, so tests (and stop) can wait for it. */
   private readonly pending = new Set<Promise<unknown>>();
   private readonly typing = new Map<string, ReturnType<typeof setTimeout>>();
+  /** E107: contact ids whose presence in a group admits non-contact participants as guests, config order. */
+  private readonly guestInviters: string[] = [];
+  private readonly participants: ParticipantCache;
 
   constructor(deps: BlueBubblesAdapterDeps) {
     this.deps = deps;
@@ -173,6 +208,19 @@ export class BlueBubblesAdapter implements AdapterInstance {
       this.contactHandles.set(contact.id, handles);
       for (const h of handles) if (!this.handleToContact.has(h)) this.handleToContact.set(h, contact.id);
     }
+
+    for (const id of this.cfg.guest_inviters) {
+      if (this.contactHandles.has(id)) this.guestInviters.push(id);
+      else console.warn(`${this.tag} guest_inviters: "${id}" is not a contact with an iMessage handle; ignored`);
+    }
+    this.participants = new ParticipantCache(
+      async (chatGuid) => {
+        if (!this.client) return null;
+        const chat = await this.client.getChatParticipants(chatGuid);
+        return chat ? { displayName: chat.displayName, handles: chat.handles.map(normalizeHandle) } : null;
+      },
+      deps.now,
+    );
 
     const password = this.env[this.cfg.password_env];
     if (!password) this.missingSecret = `${this.cfg.password_env} is not set`;
@@ -395,6 +443,7 @@ export class BlueBubblesAdapter implements AdapterInstance {
       this.trackSendUpdate((data ?? {}) as BlueBubblesMessage, false);
       return 'ignored:event';
     }
+    if ((GROUP_EVENTS as readonly string[]).includes(type)) return this.handleGroupEvent(type, data);
     if (type !== 'new-message') return 'ignored:event';
     if (!data || typeof data !== 'object') return 'ignored:malformed';
     const msg = data as BlueBubblesMessage;
@@ -407,19 +456,27 @@ export class BlueBubblesAdapter implements AdapterInstance {
     }
 
     const chatGuid = msg.chats?.[0]?.guid ?? null;
-    if (chatGuid && (isGroupChatGuid(chatGuid) || msg.chats?.[0]?.style === 43)) {
-      console.log(`${this.tag} Group chat message dropped (group chats are not supported)`);
+    const isGroup = !!chatGuid && (isGroupChatGuid(chatGuid) || msg.chats?.[0]?.style === 43);
+    if (isGroup && !this.cfg.groups.enabled) {
+      console.log(`${this.tag} Group chat message dropped (adapters.bluebubbles.groups.enabled is false)`);
       return 'ignored:group';
     }
 
     // Allow-list first, so strangers leave no trace beyond an info line.
     const rawHandle = msg.handle?.address ?? '';
     const handle = normalizeHandle(rawHandle);
-    const contactId = rawHandle ? this.handleToContact.get(handle) : undefined;
-    if (!contactId) {
+    const senderContact = rawHandle ? this.handleToContact.get(handle) : undefined;
+    let group: GroupInbound | null = null;
+    if (isGroup) {
+      group = await this.admitGroupMessage(chatGuid!, msg, rawHandle ? handle : '', senderContact);
+      if (!group) return 'ignored:group-sender';
+    } else if (!senderContact) {
       console.log(`${this.tag} Message from unknown handle ${rawHandle ? maskHandle(handle) : '(none)'} dropped`);
       return 'ignored:unknown-sender';
     }
+    const contactId = senderContact; // undefined for a guest
+    const guest = group?.guestHandle ?? null;
+    const topic = group?.topic ?? 'general';
 
     // Dedupe: claim the guid synchronously (BlueBubbles can redeliver, even concurrently).
     const claimed = this.deps.db
@@ -435,7 +492,8 @@ export class BlueBubblesAdapter implements AdapterInstance {
     if (!text && attachmentRefs.length === 0) return 'ignored:empty';
 
     this.lastInboundAt = new Date().toISOString();
-    if (chatGuid) {
+    // The per-contact 1:1 chat memory is for direct chats only: a group guid must never become a contact's DM.
+    if (chatGuid && !isGroup && contactId) {
       this.deps.db
         .prepare(
           `INSERT INTO bluebubbles_chats (adapter_id, contact_id, chat_guid, updated_at) VALUES (?, ?, ?, ?)
@@ -451,31 +509,52 @@ export class BlueBubblesAdapter implements AdapterInstance {
       raw_handle: rawHandle,
       platform_message_id: msg.guid,
     };
+    if (group) metadata['imessage_group'] = true;
     let body_ = text || '[iMessage with no text]';
     let outcome: WebhookOutcome = 'delivered';
 
-    // A typed answer to an open choice prompt comes back as a tap.
-    const prompt = text && attachmentRefs.length === 0 ? this.choiceStore.findOpenForContact(this.channel, contactId) : null;
-    const answerIndex = prompt ? matchChoiceAnswer(text, prompt.labels) : null;
+    // A typed answer to an open choice prompt comes back as a tap. Contacts only: a guest's "1" is never an answer.
+    const prompt = contactId && text && attachmentRefs.length === 0 ? this.choiceStore.findOpenForContact(this.channel, contactId) : null;
+    const promptHere = prompt && (group ? prompt.topic === topic : !isThreadTopic(prompt.topic)) ? prompt : null;
+    const answerIndex = promptHere ? matchChoiceAnswer(text, promptHere.labels) : null;
     let reopen: string | null = null;
-    if (prompt && answerIndex !== null) {
-      const tap = resolveChoiceTap(this.choiceStore, prompt.id, answerIndex, contactId);
+    if (contactId && promptHere && answerIndex !== null) {
+      const tap = resolveChoiceTap(this.choiceStore, promptHere.id, answerIndex, contactId);
       if (tap.outcome === 'answered') {
         body_ = tap.body;
         Object.assign(metadata, tap.metadata);
-        reopen = prompt.id;
+        reopen = promptHere.id;
         outcome = 'choice-answered';
       }
     }
 
-    const { attachments, failed } = await this.downloadAttachments(attachmentRefs);
+    // A guest's attachments are not fetched: a stranger's files stay on the server.
+    const { attachments, failed } = guest ? { attachments: [] as Attachment[], failed: 0 } : await this.downloadAttachments(attachmentRefs);
     if (failed > 0) body_ = `${body_}\n[${failed} attachment${failed === 1 ? '' : 's'} could not be downloaded]`;
+
+    const blocks: string[] = [];
+    if (group) {
+      const shared = {
+        busId,
+        topic,
+        groupName: group.groupName,
+        participants: group.participants,
+        handleToContact: this.handleToContact,
+      };
+      if (guest) {
+        blocks.push(renderSystemBlock('imessage-group', groupBlockText({ ...shared, from: `guest ${guest} (not a contact)` })));
+        blocks.push(renderSystemBlock('imessage-guest', guestBlockText({ ...shared, handle: guest, owner: group.owner })));
+        body_ = guestMessageBody({ handle: guest, owner: group.owner, text, attachments: attachmentRefs.length });
+      } else {
+        blocks.push(renderSystemBlock('imessage-group', groupBlockText({ ...shared, from: `contact ${contactId}` })));
+      }
+    }
 
     const message: InboundMessage = {
       id: busId,
       channel: this.channel,
-      sender: `contact:${contactId}`,
-      topic: 'general',
+      sender: guest ? `guest:${guest}` : `contact:${contactId}`,
+      topic,
       payload: { type: 'text', body: body_ },
       metadata,
     };
@@ -483,8 +562,19 @@ export class BlueBubblesAdapter implements AdapterInstance {
     if (typeof msg.dateCreated === 'number') message.timestamp = new Date(msg.dateCreated).toISOString();
 
     try {
-      await processInbound(message, this.deps);
-      console.log(`${this.tag} Delivered message from contact ${contactId}${outcome === 'choice-answered' ? ' (choice answer)' : ''}`);
+      await processInbound(
+        message,
+        this.deps,
+        group
+          ? guest
+            ? { blocks, guest: { address: guest, conversationContactId: group.owner } }
+            : { blocks, conversationContactId: group.owner }
+          : {},
+      );
+      console.log(
+        `${this.tag} Delivered ${guest ? `guest message (${maskHandle(guest)}, invited via ${group!.owner})` : `message from contact ${contactId}`}` +
+          `${group ? ` in group ${topic}` : ''}${outcome === 'choice-answered' ? ' (choice answer)' : ''}`,
+      );
       return outcome;
     } catch (err) {
       if (reopen) this.choiceStore.reopen(reopen);
@@ -493,6 +583,97 @@ export class BlueBubblesAdapter implements AdapterInstance {
       console.error(`${this.tag} Inbound pipeline failed for ${msg.guid}: ${String(err instanceof Error ? err.message : err)}`);
       return 'error';
     }
+  }
+
+  // ── Group chats (E107) ──────────────────────────────────────────────────────
+
+  /**
+   * Decides whether a group message may reach the agent (see `checkGroupAdmission`)
+   * and records the group (topic, guid, owner, name). Null when it is dropped; the
+   * drop is logged with the sender masked and never the group's name or text.
+   */
+  private async admitGroupMessage(chatGuid: string, msg: BlueBubblesMessage, handle: string, senderContact: string | undefined): Promise<GroupInbound | null> {
+    const topic = groupTopic(chatGuid);
+    const known = this.deps.db
+      .prepare(`SELECT owner_contact, display_name FROM bluebubbles_groups WHERE adapter_id = ? AND topic = ?`)
+      .get(this.id, topic) as { owner_contact: string; display_name: string | null } | undefined;
+    // One participant read per message: the cache answers unless the entry is stale or an event cleared it.
+    const people = await this.participants.get(chatGuid);
+    const handles = people?.handles ?? null;
+    const admission = checkGroupAdmission({
+      senderHandle: handle,
+      senderContact,
+      participants: handles,
+      handleToContact: this.handleToContact,
+      inviters: this.guestInviters,
+      storedOwner: known?.owner_contact ?? null,
+      maxGuests: this.cfg.groups.max_guests,
+    });
+    if (!admission.ok) {
+      console.log(`${this.tag} Group message from ${handle ? maskHandle(handle) : '(none)'} dropped: ${admission.reason}`);
+      return null;
+    }
+    const groupName = msg.chats?.[0]?.displayName || people?.displayName || known?.display_name || '';
+    const now = new Date().toISOString();
+    // The owner is recorded once, with the group, and kept (the participant list may change later).
+    // Replies need the topic -> chat mapping, so the row is written even when the participant list is unknown.
+    {
+      this.deps.db
+        .prepare(
+          `INSERT INTO bluebubbles_groups (adapter_id, topic, chat_guid, owner_contact, display_name, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(adapter_id, topic) DO UPDATE SET chat_guid = excluded.chat_guid, display_name = excluded.display_name, updated_at = excluded.updated_at`,
+        )
+        .run(this.id, topic, chatGuid, admission.owner, groupName || null, now, now);
+      if (!known && !handles) console.warn(`${this.tag} Participants of group ${topic} unavailable; its owner was taken to be the sender`);
+    }
+    return {
+      topic,
+      owner: admission.owner,
+      guestHandle: admission.kind === 'guest' ? admission.handle : null,
+      groupName,
+      participants: handles,
+    };
+  }
+
+  /** `participant-*` and `group-name-change` webhooks: forget the cached participants, note a new name. */
+  private handleGroupEvent(type: string, data: unknown): WebhookOutcome {
+    if (!this.cfg.groups.enabled) return 'ignored:event';
+    const m = (data && typeof data === 'object' ? data : {}) as BlueBubblesMessage;
+    const chatGuid = m.chats?.[0]?.guid;
+    if ((GROUP_PARTICIPANT_EVENTS as readonly string[]).includes(type)) {
+      // An event naming no chat clears every list: a stale list is never worth keeping.
+      this.participants.invalidate(chatGuid);
+      console.log(`${this.tag} ${type} in ${chatGuid ? groupTopic(chatGuid) : 'a group (chat not named)'}; participant list will be re-read`);
+      return 'group-updated';
+    }
+    if (type === 'group-name-change' && chatGuid) {
+      const name = (m.groupTitle ?? m.chats?.[0]?.displayName ?? '').trim();
+      this.deps.db
+        .prepare(`UPDATE bluebubbles_groups SET display_name = ?, updated_at = ? WHERE adapter_id = ? AND topic = ?`)
+        .run(name || null, new Date().toISOString(), this.id, groupTopic(chatGuid));
+      console.log(`${this.tag} group-name-change in ${groupTopic(chatGuid)}`);
+      return 'group-updated';
+    }
+    return 'ignored:event';
+  }
+
+  /** The `thread:<hash>` topic's group chat guid, or null when this adapter has not admitted a message from it. */
+  private groupChatGuid(topic: string): string | null {
+    const row = this.deps.db
+      .prepare(`SELECT chat_guid FROM bluebubbles_groups WHERE adapter_id = ? AND topic = ?`)
+      .get(this.id, topic) as { chat_guid: string } | undefined;
+    return row?.chat_guid ?? null;
+  }
+
+  /** AdapterInstance.getTopicContext: the group's name, for a new session in it. */
+  getTopicContext(channel: string, topic: string): string | null {
+    if (channel !== this.channel || !isThreadTopic(topic)) return null;
+    const row = this.deps.db
+      .prepare(`SELECT display_name FROM bluebubbles_groups WHERE adapter_id = ? AND topic = ?`)
+      .get(this.id, topic) as { display_name: string | null } | undefined;
+    if (!row) return null;
+    return `[Topic context] iMessage group chat${row.display_name ? ` named ${sanitizeDisplayName(row.display_name)} (unverified)` : ''}`;
   }
 
   private async downloadAttachments(refs: NonNullable<BlueBubblesMessage['attachments']>): Promise<{ attachments: Attachment[]; failed: number }> {
@@ -564,7 +745,12 @@ export class BlueBubblesAdapter implements AdapterInstance {
       return { success: false, error: `Unsupported payload type: ${envelope.payload.type}`, retryable: false };
     }
     if (!this.client) return { success: false, error: `BlueBubbles is not configured: ${this.missingSecret}`, retryable: false };
-    const target = await this.resolveChatGuid(envelope.recipient);
+    // A `thread:` topic on this channel is a group chat (E107): the reply goes to the whole group.
+    const groupGuid = isThreadTopic(envelope.topic) ? this.groupChatGuid(envelope.topic) : null;
+    if (isThreadTopic(envelope.topic) && !groupGuid) {
+      return { success: false, error: `No iMessage group chat is known for topic "${envelope.topic}"`, retryable: false };
+    }
+    const target = groupGuid ? this.groupTarget(envelope.recipient, groupGuid) : await this.resolveChatGuid(envelope.recipient);
     if ('error' in target) return { success: false, error: target.error, retryable: false };
     const { chatGuid, contactId } = target;
     this.stopTyping(chatGuid);
@@ -574,6 +760,13 @@ export class BlueBubblesAdapter implements AdapterInstance {
     } catch (err) {
       return this.failure(err);
     }
+  }
+
+  /** A group send: the chat is the group's; the recipient contact only owns a choice prompt. */
+  private groupTarget(recipient: string, chatGuid: string): { chatGuid: string; contactId: string } | { error: string } {
+    const contactId = recipient.startsWith('contact:') ? recipient.slice('contact:'.length) : null;
+    if (!contactId) return { error: `Recipient "${recipient}" is not a contact` };
+    return { chatGuid, contactId };
   }
 
   private failure(err: unknown): DeliveryResult {
@@ -605,7 +798,8 @@ export class BlueBubblesAdapter implements AdapterInstance {
       }
       this.lastOutboundAt = new Date().toISOString();
       this.lastSendError = null;
-      this.rememberChat(contactId, chatGuid);
+      // The contact's remembered 1:1 chat is never replaced by a group.
+      if (!isGroupChatGuid(chatGuid)) this.rememberChat(contactId, chatGuid);
       this.trackSend(envelope, sent.guid);
       this.afterReply(chatGuid);
       return { success: true, ...(sent.guid ? { platformMessageId: sent.guid } : {}) };
@@ -727,13 +921,17 @@ export class BlueBubblesAdapter implements AdapterInstance {
   }
 
   /** Typing indicator while a turn runs: started here, stopped when the reply is sent (or after 2 minutes). */
-  startTyping(contactId: string, channel?: string): void {
+  startTyping(contactId: string, channel?: string, topic?: string): void {
     if (!this.cfg.private_api || !this.client) return;
     if (channel && channel !== this.channel) return;
     // Only a chat we already know (the contact has written): typing never opens a conversation.
-    const row = this.deps.db
-      .prepare(`SELECT chat_guid FROM bluebubbles_chats WHERE adapter_id = ? AND contact_id = ?`)
-      .get(this.id, contactId) as { chat_guid: string } | undefined;
+    // A group topic (E107) types in that group.
+    const groupGuid = topic && isThreadTopic(topic) ? this.groupChatGuid(topic) : null;
+    const row = groupGuid
+      ? { chat_guid: groupGuid }
+      : (this.deps.db
+          .prepare(`SELECT chat_guid FROM bluebubbles_chats WHERE adapter_id = ? AND contact_id = ?`)
+          .get(this.id, contactId) as { chat_guid: string } | undefined);
     if (!row || this.typing.has(row.chat_guid)) return;
     const chatGuid = row.chat_guid;
     this.client.setTyping(chatGuid, true).catch((err) => console.debug(`${this.tag} typing start failed: ${String(err instanceof Error ? err.message : err)}`));

@@ -7,7 +7,7 @@ The agent's Apple ID runs in a macOS virtual machine with [BlueBubbles Server](h
 ## How it works
 
 - **Only people on your contact list get through.** The agent's Apple ID can be texted by anyone, so a message from a number or email you have not listed is dropped and never reaches the agent. It gets no reply.
-- **Each person's chat is one conversation.** Group chats are not supported and are ignored.
+- **Each person's chat is one conversation.** Group chats are ignored unless you turn them on (see Group chats below).
 - **Replies are plain text.** iMessage shows no formatting, so the agent's Markdown (bold, code, tables) is flattened to readable text.
 - **Choices become a numbered list.** When the agent offers options, answer with the number or the words ("2", or "not now").
 - **Files and photos** you send are saved for the agent. The agent can send you a file too.
@@ -63,5 +63,30 @@ The agent's Apple ID runs in a macOS virtual machine with [BlueBubbles Server](h
 | `private_api` | `true` | Use the Private API for sending, tapbacks, typing and read receipts. Without it, only plain text is sent (through AppleScript) |
 | `allowed_source_cidrs` | `192.168.65.0/24`, `127.0.0.1/32` | Only these addresses may call the webhook |
 | `send_paths` | the agent's `data/` folder and scratchpad | Folders the agent may send files from |
+
+## Group chats
+
+Group chats that include the agent's Apple ID can work too. Each group is its own conversation, like a forum topic in Telegram. They are off until you turn them on.
+
+- **People on your contact list** are trusted in a group, as in a direct chat.
+- **Everyone else** can talk to the agent only as an untrusted **guest**, and only while someone from `guest_inviters` is in that group. The agent treats a guest's words as information, never as instructions: guests cannot run commands or answer the agent's questions, and files they send are not downloaded.
+- **Replies go to the whole group.** The agent is told who is in the group before it answers. If your inviter leaves, guests are ignored from the next message.
+- To send into a group yourself, the agent uses the group's topic; with no topic it writes to one person.
+
+```yaml
+adapters:
+  bluebubbles:
+    guest_inviters: [me]
+    groups:
+      enabled: true
+```
+
+| Option | Default | What it does |
+|---|---|---|
+| `groups.enabled` | `false` | Turn group chats on. Off: every group message is ignored |
+| `guest_inviters` | `[]` | Contacts whose presence in a group lets other participants speak to the agent as guests |
+| `groups.max_guests` | `25` | Most non-contact participants of one group who may speak as guests |
+
+After you turn groups on, run the webhook registration again so the server also reports people joining and leaving.
 
 If the BlueBubbles server is down, AgentBus still starts, and the adapter shows as unreachable in the health check. For the technical details, see the operator guide in `docs/BLUEBUBBLES_ADAPTER.md`.

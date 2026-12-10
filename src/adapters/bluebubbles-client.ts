@@ -59,7 +59,9 @@ export interface BlueBubblesMessage {
   associatedMessageGuid?: string | null;
   associatedMessageType?: string | null;
   handle?: { address?: string | null } | null;
-  chats?: Array<{ guid: string; style?: number }>;
+  chats?: Array<{ guid: string; style?: number; displayName?: string | null }>;
+  /** Group events (`group-name-change`): the new title. */
+  groupTitle?: string | null;
   attachments?: Array<{ guid: string; mimeType?: string | null; transferName?: string | null; totalBytes?: number | null }>;
 }
 
@@ -194,6 +196,24 @@ export class BlueBubblesClient {
       return true;
     } catch (err) {
       if (err instanceof BlueBubblesError && err.httpStatus === 404) return false;
+      throw err;
+    }
+  }
+
+  /**
+   * `GET /chat/:guid?with=participants` (E107): the display name and the other
+   * participants' handles (BlueBubbles leaves the agent's own Apple ID out).
+   * Null when the chat does not exist.
+   */
+  async getChatParticipants(chatGuid: string): Promise<{ displayName: string; handles: string[] } | null> {
+    try {
+      const res = await this.call('GET', `chat/${encodeURIComponent(chatGuid)}`, { query: { with: 'participants' } });
+      const data = (res['data'] ?? {}) as Json;
+      const list = Array.isArray(data['participants']) ? (data['participants'] as Json[]) : [];
+      const handles = list.map((p) => (typeof p['address'] === 'string' ? p['address'] : '')).filter((a) => a.length > 0);
+      return { displayName: typeof data['displayName'] === 'string' ? data['displayName'] : '', handles };
+    } catch (err) {
+      if (err instanceof BlueBubblesError && err.httpStatus === 404) return null;
       throw err;
     }
   }

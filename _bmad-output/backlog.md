@@ -5,7 +5,10 @@ Feature ideas and future work that hasn't been scoped into an epic yet. Promote 
 ## Ideas
 
 ### iMessage for the agent (BlueBubbles) → E106 (2026-12-10)
-See `_bmad-output/epics/E106-bluebubbles-imessage-adapter.md` and `docs/BLUEBUBBLES_ADAPTER.md`. The agent has its own Apple ID in a macOS VM; known contacts text it directly on `imessage:<agent>`. Built on `feat/e106-bluebubbles-adapter`; supersedes E4. Follow-ups: a guarded automatic resend of a send that failed in Messages, group chats, reply to the specific chat of the replied-to message, IPv6 in `allowed_source_cidrs`.
+See `_bmad-output/epics/E106-bluebubbles-imessage-adapter.md` and `docs/BLUEBUBBLES_ADAPTER.md`. The agent has its own Apple ID in a macOS VM; known contacts text it directly on `imessage:<agent>`. Built on `feat/e106-bluebubbles-adapter`; supersedes E4. Group chats shipped as E107. Follow-ups: a guarded automatic resend of a send that failed in Messages, reply to the specific chat of the replied-to message, IPv6 in `allowed_source_cidrs`.
+
+### iMessage group chats → E107 (2026-12-10)
+See `_bmad-output/epics/E107-imessage-group-chats.md` and `docs/BLUEBUBBLES_ADAPTER.md`, "Group chats and guests". Built on `feat/e107-imessage-groups`. Follow-ups: require a group to have been started by an inviter (spam-group guard), per-topic choice prompts (a prompt now supersedes the contact's other open prompt), slash commands by a non-owner contact inside a group, SMS groups.
 
 ### Surface Events: `free` flag (free Moments) (2026-11-23, Chris)
 A Moment can be marked `free: true`: shown on the Compact (ring, Day list) but not Busy and no countdown. Small additive change to the E100 Moment model on branch `feat/moment-free` (validator, MCP tool, `docs/SURFACE_API.md`); too small for its own epic. Firmware side is built separately from the contract in the CHANGELOG entry.
