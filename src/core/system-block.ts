@@ -5,6 +5,9 @@
  * to text a person sent. Advisories (E65) use it today; the System Message
  * journaler (E66) reuses it for journaling instructions.
  *
+ * Kinds in use: advisories, journal, email-guest, email-recipients, and (E107)
+ * imessage-group and imessage-guest. See docs/ADVISORIES.md.
+ *
  * Format, always at the very start of the turn, before any message:
  *
  *   <agentbus-system kind="advisories">

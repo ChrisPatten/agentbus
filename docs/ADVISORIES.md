@@ -94,6 +94,15 @@ New message from contact:chris via telegram:baxter (topic: general) at 2026-10-0
 morning!
 ```
 
+Kinds in use (the `kind` attribute names the producer):
+
+| Kind | Producer | Doc |
+|---|---|---|
+| `advisories` | bus advisories | this page |
+| `journal` | System Message journaler | [JOURNALING.md](JOURNALING.md) |
+| `email-guest`, `email-recipients` | email adapter: a guest's message, a contact's message with other recipients | [EMAIL_ADAPTER.md](EMAIL_ADAPTER.md) |
+| `imessage-group`, `imessage-guest` | BlueBubbles adapter (E107): every group message lists the group, its participants and who a reply reaches; a guest's message is also framed as untrusted | [BLUEBUBBLES_ADAPTER.md](BLUEBUBBLES_ADAPTER.md#group-chats-and-guests-e107) |
+
 Message bodies can't forge one:
 
 - Anything in inbound text that looks like an opening or closing `agentbus-system` tag (any case, extra spaces, zero-width characters, Unicode dashes, fullwidth or look-alike brackets and slashes) is rewritten to `[removed agentbus-system marker]` before rendering. That covers message bodies, quoted replies, file names, and injected memory and topic context.
