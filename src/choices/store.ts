@@ -61,6 +61,24 @@ export class ChoiceStore {
     return row ? toPrompt(row) : null;
   }
 
+  /** E106: the newest still-open prompt addressed to `contactId` on `channel` (typed answers on channels without buttons). */
+  findOpenForContact(channel: string, contactId: string, nowIso: string = new Date().toISOString()): ChoicePrompt | null {
+    const row = this.db
+      .prepare(
+        `SELECT * FROM choice_prompts WHERE channel = ? AND contact_id = ? AND status = 'open' AND expires_at >= ?
+         ORDER BY created_at DESC LIMIT 1`,
+      )
+      .get(channel, contactId, nowIso) as ChoicePromptRow | undefined;
+    return row ? toPrompt(row) : null;
+  }
+
+  /** E106: expires every other open prompt for the contact on the channel (a new question replaces the old). */
+  supersedeOpenForContact(channel: string, contactId: string, exceptId: string): number {
+    return this.db
+      .prepare(`UPDATE choice_prompts SET status = 'expired' WHERE channel = ? AND contact_id = ? AND status = 'open' AND id <> ?`)
+      .run(channel, contactId, exceptId).changes;
+  }
+
   /** All prompts, optionally by status, newest first (observability). */
   list(status?: ChoicePromptStatus): ChoicePrompt[] {
     const rows = (

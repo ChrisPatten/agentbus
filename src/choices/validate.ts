@@ -100,6 +100,11 @@ export function supportsChoiceButtons(channel: string): boolean {
   return isTelegramChannel(channel) || channel === 'app';
 }
 
+/** E106 — the iMessage channel: no buttons, and the adapter itself appends the numbered list and maps a typed answer back. */
+export function isImessageChannelName(channel: string): boolean {
+  return channel === 'imessage' || channel.startsWith('imessage:');
+}
+
 /**
  * Applies `choices` to an outbound message for `channel`: Telegram and the Mac
  * app get `metadata.choices` (the adapter renders the buttons); every other
@@ -112,7 +117,8 @@ export function applyChoices(
   choices: ChoiceItem[] | undefined,
 ): { body: string; metadata: Record<string, unknown> } {
   if (!choices || choices.length === 0) return { body, metadata };
-  if (supportsChoiceButtons(channel)) {
+  // iMessage (E106): the adapter appends the numbered list and remembers the prompt, so a typed "2" comes back as a tap.
+  if (supportsChoiceButtons(channel) || isImessageChannelName(channel)) {
     return { body, metadata: { ...metadata, choices } };
   }
   const list = choices

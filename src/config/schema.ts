@@ -28,7 +28,12 @@ const ContactPlatformsSchema = z.object({
     .optional(),
   bluebubbles: z
     .object({
-      handle: z.string(),
+      /**
+       * The contact's iMessage handle(s): phone numbers (any common format,
+       * normalised to E.164) and/or email addresses (lowercased). Forms the
+       * inbound allowlist of the BlueBubbles adapter (E106). A string or a list.
+       */
+      handle: z.union([z.string().min(1), z.array(z.string().min(1)).min(1)]),
     })
     .optional(),
   email: z
@@ -124,11 +129,34 @@ const TelegramAdapterSchema = z.object({
   send_paths: z.array(z.string().min(1)).optional(),
 });
 
+/**
+ * BlueBubbles iMessage adapter (E106). A BlueBubbles server in a macOS VM,
+ * signed in to the agent's own Apple ID, POSTs webhooks to bus-core
+ * (`POST /api/v1/bluebubbles/webhook?token=...`) and bus-core calls its REST API
+ * to send. Secrets are read from the environment variables named here, never
+ * from config.
+ */
 const BlueBubblesAdapterSchema = z.object({
+  /** Default true when the block is present. */
+  enabled: z.boolean().default(true),
+  /** Base URL of the BlueBubbles server, e.g. http://192.168.65.2:1234 */
   server_url: z.string().url(),
-  webhook_port: z.number().int().min(1).max(65535),
-  plugin: z.string().optional(),
+  /** Environment variable holding the server's API password. */
+  password_env: z.string().min(1).default('BLUEBUBBLES_PASSWORD'),
+  /** Environment variable holding the shared secret carried in the webhook URL query string. */
+  webhook_token_env: z.string().min(1).default('BLUEBUBBLES_WEBHOOK_TOKEN'),
+  /** Use the BlueBubbles Private API for sends, tapbacks, typing and read receipts. */
+  private_api: z.boolean().default(true),
+  /** Webhook calls are accepted only from these IPv4 CIDRs. */
+  allowed_source_cidrs: z.array(z.string().min(1)).default(['192.168.65.0/24', '127.0.0.1/32']),
+  /** The agent this Apple ID belongs to; the channel is `imessage:<agent>`. */
+  agent: z.string().regex(/^[a-z0-9_-]+$/, 'agent may only contain lowercase letters, digits, hyphens and underscores'),
+  /** Directories `send_document` may upload from (same rules as telegram `send_paths`). */
+  send_paths: z.array(z.string().min(1)).optional(),
+  /** Timeout of one REST call, in milliseconds. */
+  request_timeout_ms: z.number().int().min(1000).max(120_000).default(15_000),
 });
+export type BlueBubblesAdapterConfig = z.infer<typeof BlueBubblesAdapterSchema>;
 
 /**
  * Email adapter — receives mail over IMAP IDLE and sends replies over SMTP.

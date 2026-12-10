@@ -861,3 +861,46 @@ describe('cc-pool conversation_models (E95)', () => {
     expect(parse([{ match: { channel: 'c' }, model: 'haiku', extra: true }]).success).toBe(false);
   });
 });
+
+describe('AppConfigSchema — adapters.bluebubbles (E106)', () => {
+  const base = {
+    bus: { http_port: 3000, db_path: ':memory:' },
+    memory: {},
+    contacts: {},
+  } as Record<string, unknown>;
+  const parse = (bluebubbles: unknown, contacts: unknown = {}) =>
+    AppConfigSchema.safeParse({ ...base, contacts, adapters: { bluebubbles } });
+
+  it('accepts a full valid block', () => {
+    const r = parse({
+      enabled: true, server_url: 'http://192.168.65.2:1234', password_env: 'BLUEBUBBLES_PASSWORD',
+      webhook_token_env: 'BLUEBUBBLES_WEBHOOK_TOKEN', private_api: true,
+      allowed_source_cidrs: ['192.168.65.0/24', '127.0.0.1/32'], agent: 'peggy',
+    });
+    expect(r.success).toBe(true);
+  });
+  it('defaults enabled, env names, private_api, cidrs and timeout', () => {
+    const r = parse({ server_url: 'http://192.168.65.2:1234', agent: 'peggy' });
+    expect(r.success && r.data.adapters.bluebubbles).toMatchObject({
+      enabled: true, password_env: 'BLUEBUBBLES_PASSWORD', webhook_token_env: 'BLUEBUBBLES_WEBHOOK_TOKEN',
+      private_api: true, allowed_source_cidrs: ['192.168.65.0/24', '127.0.0.1/32'], request_timeout_ms: 15000,
+    });
+  });
+  it('rejects a missing server_url, a bad URL, a missing or malformed agent, and an empty env name', () => {
+    expect(parse({ agent: 'peggy' }).success).toBe(false);
+    expect(parse({ server_url: 'not a url', agent: 'peggy' }).success).toBe(false);
+    expect(parse({ server_url: 'http://x:1' }).success).toBe(false);
+    expect(parse({ server_url: 'http://x:1', agent: 'Peggy Two' }).success).toBe(false);
+    expect(parse({ server_url: 'http://x:1', agent: 'peggy', password_env: '' }).success).toBe(false);
+  });
+  it('no longer accepts the old webhook_port / plugin fields as meaningful (they are stripped)', () => {
+    const r = parse({ server_url: 'http://x:1', agent: 'peggy', webhook_port: 99, plugin: 'x' });
+    expect(r.success && 'webhook_port' in (r.data.adapters.bluebubbles as object)).toBe(false);
+  });
+  it('accepts a contact handle as a string or a list, and rejects an empty list', () => {
+    const c = (handle: unknown) => ({ chris: { id: 'chris', displayName: 'Chris', platforms: { bluebubbles: { handle } } } });
+    expect(parse({ server_url: 'http://x:1', agent: 'peggy' }, c('+15555550100')).success).toBe(true);
+    expect(parse({ server_url: 'http://x:1', agent: 'peggy' }, c(['+15555550100', 'a@b.c'])).success).toBe(true);
+    expect(parse({ server_url: 'http://x:1', agent: 'peggy' }, c([])).success).toBe(false);
+  });
+});

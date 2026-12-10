@@ -21,7 +21,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { recipientError, toolError, toolSuccess } from './helpers.js';
 import { getTelegramInstances, type AppConfig } from '../../config/schema.js';
 import { toPrefixedAgentId } from '../../pool/types.js';
-import { applyChoices, choicesSchema, CHOICES_DESCRIPTION, isTelegramChannel } from '../../choices/validate.js';
+import { applyChoices, choicesSchema, CHOICES_DESCRIPTION, isTelegramChannel, isImessageChannelName } from '../../choices/validate.js';
 import { originFromEnv, withOrigin } from '../../core/origin.js';
 import { applySendOptions, SILENT_DESCRIPTION, PIN_DESCRIPTION } from '../../outbound/send-options.js';
 import {
@@ -106,6 +106,8 @@ export function registerTelegramSendTools(
     if (bad) return toolError(bad);
     const metadata = applySendOptions(base, { silent: a.silent, pin: a.pin });
     if (native && isTelegramChannel(a.channel)) metadata['telegram_send'] = native;
+    // E106: iMessage carries only files natively (BlueBubbles attachment endpoint).
+    if (native && (native.kind === 'document' || native.kind === 'photo') && isImessageChannelName(a.channel)) metadata['bluebubbles_send'] = native;
     const envelope = {
       channel: a.channel,
       topic: a.topic ?? 'general',
@@ -195,7 +197,8 @@ export function registerTelegramSendTools(
         'Send a local file to a Telegram chat as a document (or, with as="photo", as an inline photo). The path must be ' +
         'absolute and resolve (after following symlinks) inside the configured send directories — by default the agent\'s ' +
         'data/ directory and its scratchpad; anything else is rejected. Limits: 50 MB for a document, 10 MB for a photo, ' +
-        `${MAX_CAPTION_LENGTH}-character caption. Telegram channels only: other channels get an "unsupported" error.`,
+        `${MAX_CAPTION_LENGTH}-character caption. Telegram and iMessage channels only (on iMessage the file goes out as an attachment, "as" is ignored, ` +
+        'and adapters.bluebubbles.send_paths applies); other channels get an "unsupported" error.',
       inputSchema: {
         ...addressing,
         path: z.string().min(1).describe('Absolute path of the file to send'),
@@ -204,14 +207,15 @@ export function registerTelegramSendTools(
       },
     },
     async ({ path, caption, as, ...a }) => {
-      if (!isTelegramChannel(a.channel)) {
+      const imessage = isImessageChannelName(a.channel);
+      if (!isTelegramChannel(a.channel) && !imessage) {
         return toolError(
-          `send_document is not supported on channel "${a.channel}" (Telegram only). ` +
+          `send_document is not supported on channel "${a.channel}" (Telegram and iMessage only). ` +
             'Tell the user where the file is, or send a link instead.',
         );
       }
       if (config) {
-        const inst = instanceFor(config, a.channel);
+        const inst = imessage ? config.adapters.bluebubbles : instanceFor(config, a.channel);
         const check = checkDocumentPath(
           path,
           resolveSendDirs(config, inst?.send_paths),

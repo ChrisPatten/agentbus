@@ -38,6 +38,7 @@ import { createRouteResolve } from './pipeline/stages/route-resolve.js';
 import { createTranscriptLog } from './pipeline/stages/transcript-log.js';
 import { TelegramAdapter } from './adapters/telegram.js';
 import { EmailAdapter } from './adapters/email.js';
+import { BlueBubblesAdapter } from './adapters/bluebubbles.js';
 import { SiriAdapter } from './adapters/siri.js';
 import { SlackAdapter } from './adapters/slack.js';
 import { AppAdapter } from './adapters/app.js';
@@ -489,6 +490,16 @@ for (const inst of getEmailInstances(config)) {
     instanceConfig: inst,
   });
   registry.register(email);
+}
+
+// E106: BlueBubbles iMessage (channel imessage:<agent>). An unreachable server never blocks startup.
+if (config.adapters.bluebubbles?.enabled) {
+  registry.register(new BlueBubblesAdapter({
+    ...adapterDeps,
+    instanceConfig: config.adapters.bluebubbles,
+    // A send the server accepted can still fail in Messages: record it like any delivery failure the agent sees.
+    onSendFailed: (envelope, reason) => safeFeedback(() => recordDeliveryFailure(feedbackProducers, envelope, reason)),
+  }));
 }
 
 // ── Delivery worker ──────────────────────────────────────────────────────────
