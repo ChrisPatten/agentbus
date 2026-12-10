@@ -249,6 +249,11 @@ function loadMigrations(): Migration[] {
       description: 'BlueBubbles adapter: seen message guids and per-contact chat guids (E106)',
       sql: readFileSync(join(migrationsDir, '049_bluebubbles_state.sql'), 'utf-8'),
     },
+    {
+      version: 50,
+      description: 'BlueBubbles group chats: topic to chat guid and owner contact (E107)',
+      sql: readFileSync(join(migrationsDir, '050_bluebubbles_groups.sql'), 'utf-8'),
+    },
   ];
 }
 

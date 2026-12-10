@@ -155,6 +155,20 @@ const BlueBubblesAdapterSchema = z.object({
   send_paths: z.array(z.string().min(1)).optional(),
   /** Timeout of one REST call, in milliseconds. */
   request_timeout_ms: z.number().int().min(1000).max(120_000).default(15_000),
+  /**
+   * E107: contact ids whose presence in a group chat lets non-contact
+   * participants be admitted as untrusted guests (the iMessage analogue of the
+   * email adapter's `guest_inviters`). Empty (default): no guest is ever admitted.
+   */
+  guest_inviters: z.array(z.string().min(1)).default([]),
+  /** E107: group chats. Off (default): every group message is dropped, as in E106. */
+  groups: z
+    .object({
+      enabled: z.boolean().default(false),
+      /** Most non-contact participants of one group that may speak as guests. */
+      max_guests: z.number().int().min(0).max(200).default(25),
+    })
+    .prefault({}),
 });
 export type BlueBubblesAdapterConfig = z.infer<typeof BlueBubblesAdapterSchema>;
 
