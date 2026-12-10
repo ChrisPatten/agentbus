@@ -60,7 +60,7 @@ describe('bluebubbles-util', () => {
     expect(isGroupChatGuid('any;-;+1617')).toBe(false);
     expect(secretsEqual('a', 'a')).toBe(true);
     expect(secretsEqual('a', 'ab')).toBe(false);
-    expect(maskHandle('+15555550100')).toBe('***1267');
+    expect(maskHandle('+15555550100')).toBe('***0100');
     expect(maskHandle('a@b.com')).toBe('***@b.com');
     expect(appendChoicesList('Q', ['A', { label: 'B', url: 'https://x.y' }])).toBe('Q\n\n1. A\n2. B (https://x.y)');
   });
